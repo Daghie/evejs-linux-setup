@@ -2554,8 +2554,8 @@ prepare_existing_runtime_compatibility() {
 
 
 # ── Main wizard ───────────────────────────────────────────────────────────────
-<<<<<<< HEAD
 trap '[[ -n "${WRAP_TMP:-}" ]] && rm -rf "$WRAP_TMP"; [[ -n "${INSPECT_TMP:-}" ]] && rm -rf "$INSPECT_TMP"; [[ -n "${HOST_TOOLCHAIN_REPORT:-}" && -f "${HOST_TOOLCHAIN_REPORT:-}" ]] && rm -f "$HOST_TOOLCHAIN_REPORT"; [[ -n "${PROTON_RECORDS:-}" && -f "${PROTON_RECORDS:-}" ]] && rm -f "$PROTON_RECORDS"' EXIT
+WRAP_TMP="$(mktemp -d)"
 
 configure_platform_mode
 if is_steamos_portable; then

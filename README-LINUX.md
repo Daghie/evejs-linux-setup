@@ -168,7 +168,6 @@ tools/build-steamos-payload.sh ~/Downloads/EveJS-<version>.zip
 ## Fresh installation
 
 Choose **1**, select the EveJS release ZIP, a separate copied EVE client (build named by the
-<<<<<<< HEAD
 release, currently 3724492) with its resource cache, your normal official Steam Proton, and a
 new empty EveJS destination. Market v1 remains the recommended first profile.
 

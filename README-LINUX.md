@@ -25,8 +25,32 @@ Run `./install-evejs-linux.sh` and choose:
    launcher, client pre-check and `tools/update-evejs-linux.sh` to this Setup's versions.
 6. **List or delete backups.**
 7. **Use a shared Proton prefix** for an existing installation (see *Proton prefix* below).
+8. **Change which Proton build** an existing installation uses (see *Proton builds* below).
 
 Non-interactive use: `./install-evejs-linux.sh --help`.
+
+## Proton builds
+
+The installer looks for Proton builds in two places under every Steam installation it finds
+(`~/.steam/steam`, `~/.local/share/Steam`, the Flatpak Steam, `$XDG_DATA_HOME/Steam`, and the
+library folders listed in `libraryfolders.vdf`):
+
+- `steamapps/common/Proton*` — Valve's official releases, including Proton Experimental and
+  Proton Hotfix. These rank first, and the newest numbered stable release is the automatic pick.
+- `compatibilitytools.d/*` — community builds installed by ProtonUp-Qt and similar tools
+  (GE-Proton, UMU-Proton). Any directory holding an executable `proton` counts. They are listed
+  below every official build, newest prefix version first, and choosing one asks for a separate
+  confirmation: neither Valve nor this Setup verifies them.
+
+Every entry shows the prefix version the build creates (its `CURRENT_PREFIX_VERSION`, e.g.
+`11.0-100`), which is also what decides which existing prefixes can be reused — see *Proton
+prefix* below.
+
+Menu option 8 points an existing installation at a different build: only its `.evejs-linux.conf`
+changes, the previous Proton stays installed and the prefix is kept (an older Proton opening a
+prefix a newer one used rebuilds Proton's own files in it; EVE settings stay). Start the launcher
+again afterwards for the change to take effect. Non-interactive: `--proton <path>` skips the
+questions, together with `--mode proton --existing <installation>`.
 
 ## Proton prefix (EVE settings)
 
@@ -38,8 +62,11 @@ an EveJS launcher already used (Proton files, Z: drive and EVE settings present)
 reuse it, newest EVE use first. Prefixes made for any earlier EveJS version qualify, and the list
 shows which version each one came from (for example `0.12.9-97ff901ca799 (EveJS 0.12.9, shared)`); the prefix you reuse is remembered in
 `~/.local/share/evejs-linux/shared-prefix` and offered first next time. Choose
-**Create a new prefix** for a clean one. Prefixes last used by a newer Proton than the one
-you picked are not offered, because Proton would rebuild them.
+**Create a new prefix** for a clean one. Prefixes last used by a newer Proton generation than the
+one you picked are not offered, because Proton would rebuild them. The comparison uses the
+`major.minor` of the prefix version, so a prefix written by GE-Proton (`GE-Proton11-11`) still
+qualifies for official Proton 11 (`11.0-100`); when a build reports a version that is not a plain
+Valve version, the installer says what it compared.
 
 Menu option 7 points an existing installation at a shared prefix; its old prefix stays on disk
 until you delete it. Non-interactive: `--prefix reuse`, `--prefix new` or `--prefix <path>`.

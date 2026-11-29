@@ -7,8 +7,10 @@
 # Goals:
 #   * Portable across mainstream x86_64 Linux distributions with Steam installed.
 #   * GUI wizard with Zenity/KDialog when available; text fallback otherwise.
-#   * Detect official Steam Proton installations across Steam libraries.
-#   * Default to the newest numbered official Proton, with user confirmation.
+#   * Detect official Steam Proton installations across Steam libraries, plus community Proton
+#     builds installed in compatibilitytools.d (GE-Proton, UMU-Proton, ProtonUp-Qt downloads).
+#   * Default to the newest numbered official Proton, with user confirmation; community builds
+#     are listed below every official build and need an extra confirmation of their own.
 #   * Ask for the EVE TQ client and EveJS destination.
 #   * Preserve EveJS core as a clean baseline by default.
 #   * Deliberately provide no Living Universe installation path in this edition.
@@ -93,11 +95,12 @@ Options:
   --zip PATH          EveJS release ZIP.
   --client PATH       EVE tq directory or copied shared-cache root.
   --dest PATH         Destination for clean EveJS installation.
-  --proton PATH       Proton directory or proton executable.
+  --proton PATH       Proton directory or proton executable: an official Steam Proton or a
+                      community build from compatibilitytools.d (GE-Proton, UMU-Proton).
   --market PROFILE    Market seed profile: v1, v2, v3, or v4 (v4 needs EveJS 261108.1 or newer).
   --no-launch         Do not launch EveJS when setup finishes.
   --no-desktop        Do not offer/create a desktop-menu shortcut.
-  --mode MODE         install, update, restore, reseed, compat, backups, or prefix.
+  --mode MODE         install, update, restore, reseed, compat, backups, prefix, or proton.
   --existing PATH     Existing EveJS installation for update/restore/reseed/backups.
   --backup NAME       Backup folder name (under _backup/) for restore; default: newest.
   --client-records DIR  Folder of EVE client records for the release's client build (holds
@@ -205,7 +208,9 @@ ui_file() {
         *)
             local ans
             printf '\n%s\n' "$title" >&2
-            read -r -p "File path: " ans
+            # EOF must fail: the selectors below loop until they get a usable path, and a
+            # closed stdin (piped or non-interactive run) would spin forever otherwise.
+            read -r -p "File path: " ans || return 1
             printf '%s\n' "$ans"
             ;;
     esac
@@ -219,7 +224,7 @@ ui_dir() {
         *)
             local ans
             printf '\n%s\n' "$title" >&2
-            read -r -p "Directory path: " ans
+            read -r -p "Directory path: " ans || return 1
             printf '%s\n' "$ans"
             ;;
     esac
@@ -227,43 +232,117 @@ ui_dir() {
 
 ui_choose_proton() {
     local records_file="$1"
+    local score name path steamroot channel version origin prefix_version
     case "$UI" in
         zenity)
             local rows=()
-            while IFS=$'\t' read -r score name path steamroot channel version; do
-                rows+=(FALSE "$name" "$channel" "$path")
+            while IFS=$'\t' read -r score name path steamroot channel version origin prefix_version; do
+                rows+=(FALSE "$name" "$origin $channel" "${prefix_version:-unknown}" "$path")
             done < "$records_file"
             zenity --list --radiolist \
-                --title="Choose Steam Proton" --width=1000 --height=520 \
-                --text="Choose the official Steam Proton build EveJS should use." \
-                --column="Use" --column="Proton" --column="Channel" --column="Path" \
-                "${rows[@]}" --print-column=4
+                --title="Choose Proton" --width=1150 --height=520 \
+                --text="Choose the Proton build EveJS should use. Official builds are Valve's Steam Proton releases; community builds come from compatibilitytools.d (GE-Proton, UMU-Proton, ProtonUp-Qt)." \
+                --column="Use" --column="Proton" --column="Source" --column="Prefix" --column="Path" \
+                "${rows[@]}" --print-column=5
             ;;
         kdialog)
             local args=()
-            local idx=0 score name path steamroot channel version
-            while IFS=$'\t' read -r score name path steamroot channel version; do
+            local idx=0
+            while IFS=$'\t' read -r score name path steamroot channel version origin prefix_version; do
                 idx=$((idx+1))
-                args+=("$idx" "$name — $channel — $path")
+                args+=("$idx" "$name — $origin $channel — prefix ${prefix_version:-unknown} — $path")
             done < "$records_file"
             local pick
-            pick="$(kdialog --title "Choose Steam Proton" --menu "Choose the official Steam Proton build EveJS should use:" "${args[@]}")" || return 1
+            pick="$(kdialog --title "Choose Proton" --menu "Choose the Proton build EveJS should use:" "${args[@]}")" || return 1
             sed -n "${pick}p" "$records_file" | cut -f3
             ;;
         *)
-            local idx=0 score name path steamroot channel version
+            local idx=0
             declare -a paths=()
-            printf '\nInstalled Steam Proton versions:\n' >&2
-            while IFS=$'\t' read -r score name path steamroot channel version; do
+            printf '\nInstalled Proton builds — official Steam Proton first, then compatibilitytools.d community builds:\n' >&2
+            while IFS=$'\t' read -r score name path steamroot channel version origin prefix_version; do
                 idx=$((idx+1)); paths[$idx]="$path"
-                printf '  [%d] %s — %s\n      %s\n' "$idx" "$name" "$channel" "$path" >&2
+                printf '  [%d] %s — %s %s — prefix %s\n      %s\n' \
+                    "$idx" "$name" "$origin" "$channel" "${prefix_version:-unknown}" "$path" >&2
             done < "$records_file"
+            printf '\nCommunity builds are third-party runtime builds, not Valve releases; picking one asks for an extra confirmation.\n' >&2
             local pick
             read -r -p "Choose Proton [1-$idx]: " pick
             [[ "$pick" =~ ^[0-9]+$ ]] && [[ -n "${paths[$pick]:-}" ]] || return 1
             printf '%s\n' "${paths[$pick]}"
             ;;
     esac
+}
+
+# Prints "official" or "community" for a Proton path. The scan records answer for scanned
+# builds; a path outside them (custom --proton PATH) is judged by its parent directory.
+proton_origin() {
+    local records="$1" path="$2" origin
+    origin="$(awk -F'\t' -v p="$path" '$3==p {print $7; exit}' "$records")"
+    if [[ -z "$origin" ]]; then
+        [[ "$(basename "$(dirname "$path")")" == "compatibilitytools.d" ]] && origin="community" || origin="official"
+    fi
+    printf '%s\n' "$origin"
+}
+
+# compatibilitytools.d builds (GE-Proton, UMU-Proton, …) are third-party runtime builds that
+# the launcher runs with the EVE client, so they need an explicit OK of their own.
+confirm_unofficial_proton() {
+    local records="$1" path="$2"
+    [[ "$(proton_origin "$records" "$path")" == "community" ]] || return 0
+    local name channel prefix_version
+    name="$(awk -F'\t' -v p="$path" '$3==p {print $2; exit}' "$records")"
+    channel="$(awk -F'\t' -v p="$path" '$3==p {print $5; exit}' "$records")"
+    prefix_version="$(awk -F'\t' -v p="$path" '$3==p {print $8; exit}' "$records")"
+    ui_yesno "Community Proton build" "Use a community Proton build instead of an official Steam Proton?
+
+${name:-$path}
+Family: ${channel:-community}
+Prefix version: ${prefix_version:-unknown}
+$path
+
+Community builds live in compatibilitytools.d — ProtonUp-Qt and similar tools install them. Neither Valve nor this Setup verifies them, and the launcher runs them with the EVE client. Only continue with a build from a source you trust."
+}
+
+# Sets PROTON_CHOICE to the Proton path to use. The text dialogs print their prompts on
+# stdout, so this must not run inside a command substitution. --proton PATH skips the questions.
+select_proton() {
+    local records="$1" pick attempt=""
+    PROTON_CHOICE=""
+    if [[ -n "$ARG_PROTON" ]]; then
+        PROTON_CHOICE="$ARG_PROTON"
+        return 0
+    fi
+    while true; do
+        local auto_name auto_path auto_channel auto_origin auto_prefix
+        auto_name="$(awk -F'\t' 'NR==1 {print $2}' "$records")"
+        auto_path="$(awk -F'\t' 'NR==1 {print $3}' "$records")"
+        auto_channel="$(awk -F'\t' 'NR==1 {print $5}' "$records")"
+        auto_origin="$(awk -F'\t' 'NR==1 {print $7}' "$records")"
+        auto_prefix="$(awk -F'\t' 'NR==1 {print $8}' "$records")"
+        if ui_yesno "Proton detected" "Use the automatically selected Proton?
+
+$auto_name
+Source: ${auto_origin:-official} ($auto_channel)
+Prefix version: ${auto_prefix:-unknown}
+$auto_path
+
+The installer prefers the newest numbered official Steam Proton. Proton Experimental and community builds from compatibilitytools.d stay selectable from the list."; then
+            pick="$auto_path"
+        else
+            pick="$(ui_choose_proton "$records")" || return 1
+        fi
+        [[ -n "$pick" ]] || return 1
+        if [[ "$(proton_origin "$records" "$pick")" == "community" ]]; then
+            # Declining the same community build twice means no other choice is wanted;
+            # stop instead of asking forever.
+            [[ "$pick" != "$attempt" ]] || die "No Proton version was selected."
+            attempt="$pick"
+            confirm_unofficial_proton "$records" "$pick" || continue
+        fi
+        PROTON_CHOICE="$pick"
+        return 0
+    done
 }
 
 
@@ -330,6 +409,7 @@ ui_choose_setup_action() {
                 FALSE "compat"   "Prepare/verify runtime compatibility and refresh the launcher and tools" \
                 FALSE "backups"  "List or delete update/reseed backups" \
                 FALSE "prefix"   "Make an existing installation use a shared Proton prefix (keeps EVE settings)" \
+                FALSE "proton"   "Change which Proton build an existing installation uses" \
                 --print-column=2
             ;;
         kdialog)
@@ -341,7 +421,8 @@ ui_choose_setup_action() {
                 reseed "Reseed the Market of an existing installation" \
                 compat "Prepare/verify runtime compatibility, refresh launcher and tools" \
                 backups "List or delete backups" \
-                prefix "Use a shared Proton prefix for an existing installation"
+                prefix "Use a shared Proton prefix for an existing installation" \
+                proton "Change which Proton build an existing installation uses"
             ;;
         *)
             local pick
@@ -353,8 +434,9 @@ ui_choose_setup_action() {
             printf '  [5] Prepare/verify runtime compatibility, refresh launcher and tools\n' >&2
             printf '  [6] List or delete backups\n' >&2
             printf '  [7] Use a shared Proton prefix for an existing installation\n' >&2
-            printf '  [8] Exit\n' >&2
-            read -r -p "Choose [1-8]: " pick
+            printf '  [8] Change which Proton build an existing installation uses\n' >&2
+            printf '  [9] Exit\n' >&2
+            read -r -p "Choose [1-9]: " pick
             case "$pick" in
                 1) printf 'install\n' ;;
                 2) printf 'update\n' ;;
@@ -363,7 +445,8 @@ ui_choose_setup_action() {
                 5) printf 'compat\n' ;;
                 6) printf 'backups\n' ;;
                 7) printf 'prefix\n' ;;
-                8|'') printf 'exit\n' ;;
+                8) printf 'proton\n' ;;
+                9|'') printf 'exit\n' ;;
                 *) return 1 ;;
             esac
             ;;
@@ -1261,25 +1344,54 @@ for root in steam_roots:
             if p.is_dir():
                 libraries.append((p, root))
 
+# Reads the prefix version a Proton build creates (CURRENT_PREFIX_VERSION in its proton
+# script): "11.0-100" for Proton 11 and GE-Proton 11, "UMU-Proton-10.0-4" for UMU-Proton.
+def prefix_version(proton_script):
+    try:
+        text = proton_script.read_text(errors="replace")
+    except OSError:
+        return ""
+    match = re.search(r'^CURRENT_PREFIX_VERSION="([^"]*)"', text, re.M)
+    return match.group(1) if match else ""
+
+# Best-effort (major, minor, build) for version-ish strings, so community builds can be
+# ranked and compared with official ones. Proton's prefix format is "major.minor" with a
+# build tag after the dash ("11.0-100"); community builds write their own name instead
+# ("UMU-Proton-10.0-4", or "GE-Proton11-11" where the second number is a release counter).
+def version_key(text):
+    text = text or ""
+    m = re.search(r"(\d+)\.(\d+)(?:[-._](\d+))?", text)
+    if m:
+        return (int(m[1]), int(m[2]), int(m[3] or 0))
+    m = re.search(r"proton\D{0,3}(\d+)[-._](\d+)", text, re.I)
+    if m:
+        return (int(m[1]), 0, int(m[2]))
+    m = re.search(r"proton\D{0,3}(\d+)", text, re.I)
+    return (int(m[1]), 0, 0) if m else None
+
+# compatibilitytools.d is where ProtonUp-Qt and friends install community builds. Their
+# directory names are unconstrained (GE-Proton11-12-x86_64), so anything holding an
+# executable ./proton counts there; steamapps/common keeps the strict "Proton*" name rule.
+COMMUNITY_FAMILIES = ("ge-proton", "proton-ge", "umu-proton", "luxtorpeda", "steamtinkerlaunch")
+
 records = []
 seen_paths = set()
-for library, steam_root in libraries:
-    common = library / "steamapps" / "common"
-    if not common.is_dir():
-        continue
-    for p in common.iterdir():
-        if not p.is_dir() or not p.name.lower().startswith("proton"):
-            continue
-        proton = p / "proton"
-        if not proton.is_file():
-            continue
-        rp = str(p.resolve())
-        if rp in seen_paths:
-            continue
-        seen_paths.add(rp)
 
-        name = p.name
-        low = name.lower()
+def add_build(directory, steam_root, origin):
+    proton = directory / "proton"
+    if not proton.is_file():
+        return
+    path = str(directory.resolve())
+    if path in seen_paths:
+        return
+    seen_paths.add(path)
+
+    name = directory.name
+    low = name.lower()
+    # No empty TSV fields: the bash readers use `IFS=$'\t' read`, which collapses runs of tabs
+    # and would shift every later column left.
+    prefix_ver = prefix_version(proton) or "unknown"
+    if origin == "official":
         m = re.search(r'proton\s+(\d+(?:\.\d+)*)', name, re.I)
         if m and "experimental" not in low and "hotfix" not in low:
             channel = "stable"
@@ -1288,18 +1400,35 @@ for library, steam_root in libraries:
             # Stable numbered Proton is the installer's preferred automatic pick.
             score = 300000000 + sum(v * (1000 ** (4-i)) for i, v in enumerate(nums[:4]))
         elif "experimental" in low:
-            channel = "experimental"
-            version = ""
-            score = 200000000
+            channel, version, score = "experimental", "-", 200000000
         elif "hotfix" in low:
-            channel = "hotfix"
-            version = ""
-            score = 100000000
+            channel, version, score = "hotfix", "-", 100000000
         else:
-            channel = "other"
-            version = ""
-            score = 1
-        records.append((score, name, rp, str(steam_root), channel, version))
+            channel, version, score = "other", "-", 50000000
+    else:
+        channel = next((f for f in COMMUNITY_FAMILIES if f in low), "community")
+        version = "-"
+        # Community builds never outrank an official one; among themselves the newest
+        # prefix version wins.
+        key = version_key(prefix_ver) or version_key(name)
+        score = 40000000 + (key[0] * 10000 + key[1] * 100 + min(key[2], 99) if key else 0)
+    records.append((score, name, path, str(steam_root), channel, version, origin, prefix_ver))
+
+for library, steam_root in libraries:
+    common = library / "steamapps" / "common"
+    if not common.is_dir():
+        continue
+    for p in common.iterdir():
+        if p.is_dir() and p.name.lower().startswith("proton"):
+            add_build(p, steam_root, "official")
+
+for root in steam_roots:
+    tools = root / "compatibilitytools.d"
+    if not tools.is_dir():
+        continue
+    for p in tools.iterdir():
+        if p.is_dir():
+            add_build(p, root, "community")
 
 records.sort(key=lambda x: (x[0], x[1]), reverse=True)
 out.write_text("\n".join("\t".join(map(str, r)) for r in records) + ("\n" if records else ""))
@@ -2071,8 +2200,17 @@ out, root, marker, proton_version = sys.argv[1:5]
 extra = sys.argv[5:]
 
 def version_key(text):
-    match = re.match(r"^(\d+)\.(\d+)-", text or "")
-    return (int(match[1]), int(match[2])) if match else None
+    # Same best-effort parse as the Proton scan: (major, minor, build). "11.0-100" -> (11, 0, 100),
+    # "UMU-Proton-10.0-4" -> (10, 0, 4), "GE-Proton11-11" -> (11, 0, 11).
+    text = text or ""
+    match = re.search(r"(\d+)\.(\d+)(?:[-._](\d+))?", text)
+    if match:
+        return (int(match[1]), int(match[2]), int(match[3] or 0))
+    match = re.search(r"proton\D{0,3}(\d+)[-._](\d+)", text, re.I)
+    if match:
+        return (int(match[1]), 0, int(match[2]))
+    match = re.search(r"proton\D{0,3}(\d+)", text, re.I)
+    return (int(match[1]), 0, 0) if match else None
 
 pinned = ""
 try:
@@ -2087,6 +2225,9 @@ if os.path.isdir(root):
 candidates += [path for path in [pinned, *extra] if path]
 
 current = version_key(proton_version)
+if proton_version and not re.match(r"^\d+\.\d+-", proton_version) and current is not None:
+    print(f"    Proton prefix version {proton_version!r} is not a plain Valve version; "
+          f"comparing it as {'.'.join(map(str, current[:2]))}.", file=sys.stderr)
 rows, seen = [], set()
 for candidate in candidates:
     if os.path.islink(candidate) or not os.path.isdir(candidate):
@@ -2119,7 +2260,9 @@ for candidate in candidates:
     except OSError:
         continue
     made_by = version_key(version)
-    if current is None or made_by is None or made_by > current:
+    # Only major.minor decides: Proton rebuilds a prefix whose format generation is newer than
+    # its own, while the build tag after the dash just names the release that wrote it.
+    if current is None or made_by is None or made_by[:2] > current[:2]:
         print(f"    Skipping prefix {path}: made by Proton {version or 'unknown'}, "
               f"the selected Proton is {proton_version or 'unknown'}.", file=sys.stderr)
         continue
@@ -2259,6 +2402,72 @@ switch_existing_prefix() {
     exit 0
 }
 
+# major.minor of a Proton prefix version, for comparing across build families:
+# "11.0-100" -> 11.0, "UMU-Proton-10.0-4" -> 10.0, "GE-Proton11-11" -> 11.0, "" if unknown.
+# The build tag after the dash names the release that wrote it, not the prefix generation.
+proton_version_number() {
+    local text="$1"
+    if [[ "$text" =~ ([0-9]+)\.([0-9]+) ]]; then
+        printf '%s.%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    elif [[ "$text" =~ [Pp]roton[^0-9]{0,3}([0-9]+) ]]; then
+        printf '%s.0\n' "${BASH_REMATCH[1]}"
+    else
+        printf '\n'
+    fi
+}
+
+# Points an existing installation's launcher at a different Proton build. The old Proton stays
+# installed and untouched; only PROTON_DIR/PROTON_BIN/STEAM_ROOT in .evejs-linux.conf change,
+# so the next launcher run starts the EVE client with the new build.
+switch_existing_proton() {
+    local repo current_bin current_dir prefix chosen note=""
+    repo="$(choose_existing_repo)" || return 1
+    current_dir="$(bash -c 'source "$1" >/dev/null 2>&1 || exit 1; printf "%s" "${PROTON_DIR:-}"' _ "$repo/.evejs-linux.conf" 2>/dev/null || true)"
+    current_bin="$(bash -c 'source "$1" >/dev/null 2>&1 || exit 1; printf "%s" "${PROTON_BIN:-}"' _ "$repo/.evejs-linux.conf" 2>/dev/null || true)"
+    prefix="$(bash -c 'source "$1" >/dev/null 2>&1 || exit 1; printf "%s" "${PROTON_PREFIX:-}"' _ "$repo/.evejs-linux.conf" 2>/dev/null || true)"
+    [[ -f "$current_bin" ]] || die "The Proton this installation uses is missing: ${current_bin:-not configured}. Nothing was changed."
+    if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -Eq ":(${CDN_PORT}|443|5222|26000|26001|26002|26003|26400|40110|40111)$"; then
+        die "EveJS is running. Stop the EVE client, Game server and Market server first. Nothing was changed."
+    fi
+
+    local records
+    records="$(mktemp)"
+    scan_steam_protons "$records"
+    [[ -s "$records" ]] || { rm -f "$records"; die "No Steam Proton installation was found.\n\nOpen Steam → Settings → Compatibility and install a numbered Proton release."; }
+    chosen=""
+    select_proton "$records" || { rm -f "$records"; return 1; }
+    chosen="$PROTON_CHOICE"
+    local chosen_origin chosen_prefix_version
+    chosen_origin="$(proton_origin "$records" "$chosen")"
+    resolve_proton "$chosen" "$records"
+    chosen_prefix_version="$(proton_prefix_version "$PROTON_BIN")"
+    rm -f "$records"
+
+    if [[ "$(readlink -f "$current_bin" 2>/dev/null || true)" == "$PROTON_BIN" ]]; then
+        ui_info "Proton unchanged" "$repo already uses\n$(basename "$PROTON_DIR")\n$PROTON_DIR"
+        exit 0
+    fi
+
+    # Reusing the prefix is fine, but an older Proton opening a prefix a newer one used
+    # rebuilds Proton's own files in it (EVE settings stay) — say so before asking.
+    local made_by made_num wants_num
+    made_by="$(cat "$prefix/version" 2>/dev/null || true)"
+    made_num="$(proton_version_number "$made_by")"
+    wants_num="$(proton_version_number "$chosen_prefix_version")"
+    if [[ -n "$made_num" && -n "$wants_num" && "$made_num" != "$wants_num" ]] \
+        && [[ "$(printf '%s\n%s\n' "$made_num" "$wants_num" | sort -V | tail -n1)" == "$made_num" ]]; then
+        note="The prefix $prefix was last used by a newer Proton ($made_by) than the build you picked (${chosen_prefix_version:-unknown}). Proton will rebuild its own files in it; EVE settings stay."
+    fi
+
+    ui_yesno "Change Proton?" "Run the EVE client of\n$repo\nwith a different Proton build?\n\nNow:  $(basename "$current_dir")\n$current_dir\n\nNew:  $(basename "$PROTON_DIR") — $chosen_origin (prefix ${chosen_prefix_version:-unknown})\n$PROTON_DIR\n\nThe prefix stays:\n${prefix:-none}\n${note:+$note\n\n}The previous Proton stays installed; only this installation's launcher configuration changes.\nStart the launcher again afterwards for the change to take effect." || exit 0
+    set_launcher_config "$repo" "PROTON_DIR=$PROTON_DIR" "PROTON_BIN=$PROTON_BIN" "STEAM_ROOT=$STEAM_ROOT"
+    if [[ -f "$repo/INSTALL-LINUX-SUMMARY.txt" ]]; then
+        sed -i "s|^Proton: .*|Proton:            $PROTON_DIR|" "$repo/INSTALL-LINUX-SUMMARY.txt" || true
+    fi
+    ui_info "Proton changed" "$repo now runs the EVE client with\n$(basename "$PROTON_DIR")\n$PROTON_DIR\n\nStart the launcher again for the change to take effect.\nThe previous Proton is still installed:\n$current_dir"
+    exit 0
+}
+
 choose_existing_repo() {
     local chosen configured
     while true; do
@@ -2266,7 +2475,10 @@ choose_existing_repo() {
             chosen="$(readlink -f "$ARG_EXISTING" 2>/dev/null || true)"
             ARG_EXISTING=""
         else
-            chosen="$(ui_dir "Select the existing EveJS installation" "$HOME")" || return 1
+            chosen="$(ui_dir "Select the existing EveJS installation" "$HOME")" || {
+                ui_warn "No installation selected" "No folder was entered, so no installation was chosen.\n\nNothing was changed."
+                return 1
+            }
         fi
         [[ -d "$chosen" && -f "$chosen/config/version.json" && -f "$chosen/server/index.js" ]] || {
             ui_warn "Not an EveJS installation" "The selected folder is not a recognizable EveJS installation.\n\n$chosen"
@@ -2342,7 +2554,7 @@ prepare_existing_runtime_compatibility() {
 
 
 # ── Main wizard ───────────────────────────────────────────────────────────────
-trap '[[ -n "${WRAP_TMP:-}" ]] && rm -rf "$WRAP_TMP"; [[ -n "${INSPECT_TMP:-}" ]] && rm -rf "$INSPECT_TMP"; [[ -n "${HOST_TOOLCHAIN_REPORT:-}" && -f "${HOST_TOOLCHAIN_REPORT:-}" ]] && rm -f "$HOST_TOOLCHAIN_REPORT"' EXIT
+trap '[[ -n "${WRAP_TMP:-}" ]] && rm -rf "$WRAP_TMP"; [[ -n "${INSPECT_TMP:-}" ]] && rm -rf "$INSPECT_TMP"; [[ -n "${HOST_TOOLCHAIN_REPORT:-}" && -f "${HOST_TOOLCHAIN_REPORT:-}" ]] && rm -f "$HOST_TOOLCHAIN_REPORT"; [[ -n "${PROTON_RECORDS:-}" && -f "${PROTON_RECORDS:-}" ]] && rm -f "$PROTON_RECORDS"' EXIT
 WRAP_TMP="$(mktemp -d)"
 
 configure_platform_mode
@@ -2435,9 +2647,13 @@ case "$SETUP_ACTION" in
         command -v python3 >/dev/null 2>&1 || die "Python 3 is required to choose a prefix."
         switch_existing_prefix || exit 1
         ;;
+    proton)
+        command -v python3 >/dev/null 2>&1 || die "Python 3 is required to choose a Proton build."
+        switch_existing_proton || exit 1
+        ;;
     install) ;;
     *)
-        die "Unknown setup mode '$SETUP_ACTION'. Choose install, update, restore, reseed, compat, backups, or prefix."
+        die "Unknown setup mode '$SETUP_ACTION'. Choose install, update, restore, reseed, compat, backups, prefix, or proton."
         ;;
 esac
 
@@ -2527,33 +2743,20 @@ Please select the correct file."
 fi
 ok "Selected EveJS v$EVEJS_VERSION (client build $SUPPORTED_BUILD)"
 
-# Steam Proton
+# Steam Proton: official Steam releases plus community builds from compatibilitytools.d.
 PROTON_RECORDS="$(mktemp)"
 scan_steam_protons "$PROTON_RECORDS"
-[[ -s "$PROTON_RECORDS" ]] || die "No official Steam Proton installation was found.
+[[ -s "$PROTON_RECORDS" ]] || die "No Steam Proton installation was found.
 
-Open Steam → Settings → Compatibility, install a numbered Proton release, then rerun this installer."
+Open Steam → Settings → Compatibility, install a numbered Proton release, then rerun this installer.
+Community builds (GE-Proton, UMU-Proton) are also picked up when they live in
+<Steam>/compatibilitytools.d."
 
-if [[ -n "$ARG_PROTON" ]]; then
-    SELECTED_PROTON="$ARG_PROTON"
-else
-    AUTO_NAME="$(awk -F'\t' 'NR==1 {print $2}' "$PROTON_RECORDS")"
-    AUTO_PATH="$(awk -F'\t' 'NR==1 {print $3}' "$PROTON_RECORDS")"
-    AUTO_CHANNEL="$(awk -F'\t' 'NR==1 {print $5}' "$PROTON_RECORDS")"
-    if ui_yesno "Steam Proton detected" "Use the automatically selected Proton?
-
-$AUTO_NAME
-Channel: $AUTO_CHANNEL
-$AUTO_PATH
-
-The installer prefers the newest numbered official Proton. Proton Experimental remains selectable if installed."; then
-        SELECTED_PROTON="$AUTO_PATH"
-    else
-        SELECTED_PROTON="$(ui_choose_proton "$PROTON_RECORDS")" || die "No Proton version was selected."
-    fi
-fi
-resolve_proton "$SELECTED_PROTON" "$PROTON_RECORDS"
-ok "Selected Proton: $(basename "$PROTON_DIR")"
+select_proton "$PROTON_RECORDS" || die "No Proton version was selected."
+resolve_proton "$PROTON_CHOICE" "$PROTON_RECORDS"
+PROTON_ORIGIN="$(proton_origin "$PROTON_RECORDS" "$PROTON_DIR")"
+PROTON_PREFIX_VERSION="$(proton_prefix_version "$PROTON_BIN")"
+ok "Selected Proton: $(basename "$PROTON_DIR") — $PROTON_ORIGIN, prefix version ${PROTON_PREFIX_VERSION:-unknown}"
 
 # Proton prefix: reuse an existing EveJS prefix (keeps EVE graphics/UI settings) or make one.
 PREFIX_CHOICE="$(choose_proton_prefix "$PROTON_BIN")" || die "No Proton prefix was selected."
@@ -2636,6 +2839,7 @@ EveJS destination:
 
 Steam Proton:
   $(basename "$PROTON_DIR")
+  $PROTON_ORIGIN build, prefix version ${PROTON_PREFIX_VERSION:-unknown}
   $PROTON_DIR
 
 Market:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EveJS Universal Linux Setup v1.21 — Stock-Only Edition (standard Linux + SteamOS portable)
+# EveJS Universal Linux Setup v1.22 — Stock-Only Edition (standard Linux + SteamOS portable)
 # Target: EveJS 261126.2 and newer releases / EVE build named by each release's recipes
 # Architecture baseline: live-accepted v0.12.4.1 Universal Linux Installer v1.4
 #
@@ -38,7 +38,7 @@ INSTALLER_TESTED_BUILD="3724492"
 # EveJS 261126.2 declares engines.node ^26.13.1 in both package.json files.
 NODE_TARGET_MAJOR="26"
 NODE_TARGET_MIN="26.13.1"
-INSTALLER_CANDIDATE_NAME="v1.21 Stock-Only Edition"
+INSTALLER_CANDIDATE_NAME="v1.22 Stock-Only Edition"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 LAUNCHER_SOURCE="$SCRIPT_DIR/evejs-linux-launcher.sh"
@@ -399,7 +399,7 @@ ui_choose_setup_action() {
     case "$UI" in
         zenity)
             zenity --list --radiolist \
-                --title="EveJS Universal Linux Setup v1.21 — Stock Only" --width=980 --height=500 \
+                --title="EveJS Universal Linux Setup v1.22 — Stock Only" --width=980 --height=500 \
                 --text="Install EveJS, update an existing installation, or look after one. This Stock-only edition does not install Living Universe." \
                 --column="Use" --column="Action" --column="Description" \
                 TRUE  "install"  "Install EveJS into an existing empty folder" \
@@ -413,7 +413,7 @@ ui_choose_setup_action() {
                 --print-column=2
             ;;
         kdialog)
-            kdialog --title "EveJS Universal Linux Setup v1.21 — Stock Only" --menu \
+            kdialog --title "EveJS Universal Linux Setup v1.22 — Stock Only" --menu \
                 "Choose what you want to do:" \
                 install "Install EveJS into an empty folder" \
                 update "Update an existing installation (keeps your world)" \
@@ -426,7 +426,7 @@ ui_choose_setup_action() {
             ;;
         *)
             local pick
-            printf '\nEveJS Universal Linux Setup v1.21 — Stock Only\n' >&2
+            printf '\nEveJS Universal Linux Setup v1.22 — Stock Only\n' >&2
             printf '  [1] Install EveJS\n' >&2
             printf '  [2] Update an existing installation (keeps your world)\n' >&2
             printf '  [3] Undo an update or reseed from a backup\n' >&2
@@ -2462,7 +2462,8 @@ switch_existing_proton() {
     ui_yesno "Change Proton?" "Run the EVE client of\n$repo\nwith a different Proton build?\n\nNow:  $(basename "$current_dir")\n$current_dir\n\nNew:  $(basename "$PROTON_DIR") — $chosen_origin (prefix ${chosen_prefix_version:-unknown})\n$PROTON_DIR\n\nThe prefix stays:\n${prefix:-none}\n${note:+$note\n\n}The previous Proton stays installed; only this installation's launcher configuration changes.\nStart the launcher again afterwards for the change to take effect." || exit 0
     set_launcher_config "$repo" "PROTON_DIR=$PROTON_DIR" "PROTON_BIN=$PROTON_BIN" "STEAM_ROOT=$STEAM_ROOT"
     if [[ -f "$repo/INSTALL-LINUX-SUMMARY.txt" ]]; then
-        sed -i "s|^Proton: .*|Proton:            $PROTON_DIR|" "$repo/INSTALL-LINUX-SUMMARY.txt" || true
+        # The summary lists the build under a "Steam Proton:" heading (name on the next line).
+        sed -i "/^Steam Proton:\$/{n;s|.*|$(basename "$PROTON_DIR")|}" "$repo/INSTALL-LINUX-SUMMARY.txt" || true
     fi
     ui_info "Proton changed" "$repo now runs the EVE client with\n$(basename "$PROTON_DIR")\n$PROTON_DIR\n\nStart the launcher again for the change to take effect.\nThe previous Proton is still installed:\n$current_dir"
     exit 0
@@ -2548,7 +2549,7 @@ prepare_existing_runtime_compatibility() {
     fi
     python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" verify-runtime --repo "$repo" \
         || die "Stock runtime verification failed."
-    ui_info "Stock runtime compatibility ready" "The EveJS installation is ready for the v1.21 Stock-only Launcher.\nLauncher, client pre-check and tools/update-evejs-linux.sh were refreshed.\n\n$repo\n\n$detection"
+    ui_info "Stock runtime compatibility ready" "The EveJS installation is ready for the v1.22 Stock-only Launcher.\nLauncher, client pre-check and tools/update-evejs-linux.sh were refreshed.\n\n$repo\n\n$detection"
     exit 0
 }
 

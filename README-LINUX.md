@@ -1,4 +1,4 @@
-# EveJS Universal Linux Setup v1.21 — Stock-Only
+# EveJS Universal Linux Setup v1.22 — Stock-Only
 
 Installs, updates and looks after **stock EveJS** (release 261126.2 or newer) on Linux, with a
 copied EVE client running under Steam Proton. It has **no Living Universe installation option**.
@@ -137,7 +137,7 @@ Living Universe, X-Patch and unknown source states fail closed.
 
 The bundle is bound to the parts of a release it was built from (lockfile contents and each
 Rust program's source), so it keeps working across releases that leave them unchanged. When a
-release changes them, rebuild it on a Linux PC with podman or docker. The bundle in Setup v1.21
+release changes them, rebuild it on a Linux PC with podman or docker. The bundle in Setup v1.22
 is built for EveJS 261126.2 (Node.js 26); on SteamOS, install older releases with the Setup version made for
 them (261115.2: v1.20, 261108.1: v1.19, 261028.1: v1.18.1).
 

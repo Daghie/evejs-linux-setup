@@ -1,0 +1,15 @@
+VERIFY v1.22 - Proton choices (community PR #8 by crw72) on top of v1.21 (EveJS 261126.2), tested 29 Nov 2026
+Code review of the full PR diff; tests ran in a private network namespace with copies of the EVE client and test prefixes.
+
+PASS  bash -n; the community-Proton scan lists 17 builds on the test PC (official first, then compatibilitytools.d),
+      each with its prefix version; the automatic pick stays official Proton 11.0.
+PASS  Menu action 8 / --mode proton: switched a fake installation to GE-Proton11-5 after the community confirmation;
+      only PROTON_DIR / PROTON_BIN / STEAM_ROOT changed; refuses while EveJS ports are in use; unchanged-build check.
+PASS  Prefix reuse by major.minor: GE-Proton11-5 qualifies for the existing Proton 11 prefixes; UMU-Proton-10.0-4 skips
+      prefixes made by a newer Proton; the shared-prefix pin was not touched.
+PASS  Closed stdin: --mode prefix exits instead of looping.
+PASS  Full fresh install of EveJS 261126.2 with GE-Proton11-5 (new prefix created, database, Market, summary).
+FIXED in v1.22: the Proton switch now updates the "Steam Proton:" name in INSTALL-LINUX-SUMMARY.txt (the PR's sed never matched).
+KNOWN (cosmetic): community builds are ranked by a rough version guess; the launcher's newer-prefix warning compares
+      community version names less cleanly; --proton still asks the final "Change Proton?" confirmation.
+NOT TESTED  a real EVE client login under a community Proton.

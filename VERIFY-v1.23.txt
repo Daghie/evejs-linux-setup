@@ -1,0 +1,15 @@
+VERIFY v1.23 - EveJS 261130.2 (client build 3724492), tested 5 Dec 2026
+Audit against 261126.2: Market server source, seeders, client patch recipes, Node requirement, lockfiles (fingerprints),
+client-record datasets and CreateDatabase.bat are unchanged, so the Market runtime, the SteamOS bundle and the extracted
+client records of v1.21/v1.22 are reused. New in the release: save schema 35 -> 36 (retired AIR career goal data),
+client-record folder guard, minor server changes.
+Tests ran in private network namespaces (pasta / unshare) with copies of the EVE client and test prefixes.
+
+PASS  Wrapper zip EveJS-261130.2.zip accepted (inner zip checked against SHA256SUMS.txt).
+PASS  Fresh standard install of 261130.2 (Node 26, SDE stamp, existing client records, database, Market, launcher).
+PASS  Forced SteamOS-portable install of 261130.2 with the unchanged bundle (artifact + Node smoke tests).
+PASS  Update 261126.2 -> 261130.2: the save was rebuilt from schema 35 to 36 by the release's own step, original kept in
+      backup-<date>-pre-schema-36; no static data refresh was needed; Market runtime verified.
+PASS  Headless boots (fresh standard, SteamOS, updated install): 9 loopback listeners each; the only ERROR line is the
+      expected "gameStore shutdown is in progress" printed after the test stopped the server with SIGTERM.
+NOT TESTED  a real EVE client login; restore after this update.

@@ -1,4 +1,4 @@
-# EveJS Universal Linux Setup v1.22 — Stock-Only
+# EveJS Universal Linux Setup v1.23 — Stock-Only
 
 Installs, updates and looks after **stock EveJS** (release 261126.2 or newer) on Linux, with a
 copied EVE client running under Steam Proton. It has **no Living Universe installation option**.
@@ -129,7 +129,7 @@ wallets and the rest of the world are untouched. The previous Market is backed u
 ## Which EveJS releases the launcher accepts
 
 The launcher runs stock EveJS whose Market server source is either in this Setup's audited
-list (`compatibility/market-stock-v*.json`: 0.12.9, 261018.1, 261028.1, 261108.1, 261115.2 and 261126.2) or exactly what the official
+list (`compatibility/market-stock-v*.json`: 0.12.9, 261018.1, 261028.1, 261108.1, 261115.2, 261126.2 and 261130.2) or exactly what the official
 release ZIP recorded by the installer or updater shipped (`_local/evejs-linux-setup/release.json`).
 Living Universe, X-Patch and unknown source states fail closed.
 
@@ -137,9 +137,9 @@ Living Universe, X-Patch and unknown source states fail closed.
 
 The bundle is bound to the parts of a release it was built from (lockfile contents and each
 Rust program's source), so it keeps working across releases that leave them unchanged. When a
-release changes them, rebuild it on a Linux PC with podman or docker. The bundle in Setup v1.22
-is built for EveJS 261126.2 (Node.js 26); on SteamOS, install older releases with the Setup version made for
-them (261115.2: v1.20, 261108.1: v1.19, 261028.1: v1.18.1).
+release changes them, rebuild it on a Linux PC with podman or docker. The bundle in Setup v1.23
+is built for EveJS 261126.2 (Node.js 26) and also fits 261130.2, which keeps the same lockfiles and Market source; on SteamOS, install older releases with the Setup version made for
+them (261126.2: v1.21 or v1.22, 261115.2: v1.20, 261108.1: v1.19, 261028.1: v1.18.1).
 
 ```bash
 tools/build-steamos-payload.sh ~/Downloads/EveJS-<version>.zip
@@ -162,6 +162,9 @@ tools/build-steamos-payload.sh ~/Downloads/EveJS-<version>.zip
   `--client-records <folder holding records.json>` (made on Windows with `CreateDatabase.bat --export-client-records`) or
   set `EVEJS_CLIENT_RECORDS_ROOT`. CCP's SDE archive (3720952) is stamped as the client build, as the release's own
   `CreateDatabase.bat` does.
+- EveJS 261130.2 moves the save from schema 35 to 36 (it also retires the old AIR career goal data). Updating from 261126.2
+  rebuilds the save through the release's own `upgrade-legacy-save.js` step and keeps the original in `backup-<date>-pre-schema-36`
+  next to it; this can take several minutes.
 - Updating from an earlier release also converts an old save and refreshes the generated game data (the update
   prints what it does). The launcher refuses the old client until you set up a build 3724492 copy.
 

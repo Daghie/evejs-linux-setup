@@ -47,7 +47,7 @@ import sys
 import tempfile
 import zipfile
 
-SETUP_VERSION = "v1.22"
+SETUP_VERSION = "v1.23"
 STAMP_FORMAT = "%Y%m%d-%H%M%S"
 TOOLS_DIR = Path(__file__).resolve().parent
 POLICY_REL = "tools/Updater/update-policy.json"

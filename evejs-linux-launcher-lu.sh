@@ -1648,6 +1648,10 @@ lu_run_update() {
     local plan plan_rc plan_hash
     plan="$("$NODE_BIN" "$pkg/tools/lu-update.js" update --install "$EVEJS_REPO" --dry-run 2>&1)"; plan_rc=$?
     printf '%s\n' "$plan"
+    if (( plan_rc != 0 )) && [[ "$plan" == *"older birth-level assertion"* ]]; then
+        echo "[LU UPDATE] This world has never been started, so it cannot be updated in place yet. Start Living Universe once and stop it normally; the update is offered again next time. Nothing was changed." >&2
+        return 1
+    fi
     (( plan_rc == 0 )) || { echo "[LU UPDATE] The update cannot run. Nothing was changed." >&2; return 1; }
     plan_hash="$(printf '%s\n' "$plan" | sed -n 's/^ *Plan hash \([0-9a-f]\{64\}\).*/\1/p' | head -n 1)"
     [[ -n "$plan_hash" ]] || { echo "[ERROR] The plan carried no hash; refusing to run an unbound update." >&2; return 1; }
@@ -1658,14 +1662,11 @@ lu_run_update() {
 
     "$NODE_BIN" "$pkg/tools/lu-update.js" update --install "$EVEJS_REPO" --yes --expect-plan "$plan_hash" || return 1
 
-    # The market program is built per source version; the launcher only starts a verified build.
-    if [[ -f "$COMPAT_HELPER" ]] && ! python3 "$COMPAT_HELPER" verify-runtime --repo "$EVEJS_REPO" >/dev/null 2>&1; then
-        echo "  Building the Market program for this version (a few minutes) ..."
-        local cargo_arg=()
-        [[ -n "${CARGO_BIN:-}" ]] && cargo_arg=(--cargo "$CARGO_BIN")
-        python3 "$COMPAT_HELPER" prepare --repo "$EVEJS_REPO" ${cargo_arg[@]+"${cargo_arg[@]}"} \
-            || { echo "[ERROR] The Market program could not be built. Run the Setup and choose 'Prepare runtime compatibility'." >&2; return 1; }
-    fi
+    # The market program is built per source version, and LU's confirm-update only accepts a build that LU's own
+    # build-market verified, so run it after every update (it reuses a cached build).
+    echo "  Verifying the Market program for this version (a few minutes if it must be built) ..."
+    ( cd "$EVEJS_REPO" && "$NODE_BIN" tools/lu-update.js build-market --install "$EVEJS_REPO" ) \
+        || { echo "[ERROR] LU's build-market did not complete. The update is applied; run: node tools/lu-update.js build-market --install \"$EVEJS_REPO\"  (game stopped), then confirm-update." >&2; return 1; }
     lu_offer_corp_ops
     echo "  ✓ Living Universe updated to ${tag#v}. The first start is checked automatically;"
     echo "    a bad first start is rolled back for you."

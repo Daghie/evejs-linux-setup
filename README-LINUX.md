@@ -48,6 +48,11 @@ Non-interactive use: `./install-evejs-linux.sh --help`.
   client copy, Proton). `zstd` is needed.
 - **Adding LU to an existing EveJS world is not possible yet.** LU installs always make a new world in a new
   folder and never touch an existing EveJS folder. LU plans a supported "adopt world" command for LU 1.0.1.
+- **Sandbox options:** before the install starts you are asked whether to choose the LU Monitor's Sandbox
+  options for the new world (skill training speed, industry speed, rat loot, starting ISK, AI pilot count and
+  the LU feature switches). They are read from the release itself and saved through its own config manager, so
+  the first start already runs with them. `--lu-sandbox default` skips the question; `--lu-sandbox FILE.json`
+  (`{"<option id>": value}`) sets them without asking. Most can still be changed later in the LU Monitor.
 - **Market:** the LU Standard Market that ships with the release is the default (`--lu-market lu`). The stock
   seeds v1-v4 can be chosen instead (`--lu-market v1`), after a warning that LU's market rules (starter shops,
   start stock, seed stations) may not work on them. All four install on LU (tested), but LU's market rules were designed for its own Standard Market.

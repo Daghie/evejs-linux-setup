@@ -45,6 +45,8 @@ LAUNCHER_SOURCE="$SCRIPT_DIR/evejs-linux-launcher.sh"
 LU_LAUNCHER_SOURCE="$SCRIPT_DIR/evejs-linux-launcher-lu.sh"
 LU_RELEASE_SOURCE="$SCRIPT_DIR/evejs-linux-lu-release.py"
 LU_RELEASE_CACHE="$HOME/.local/share/evejs-linux/lu-releases"
+LU_SANDBOX_PY="$SCRIPT_DIR/evejs-linux-lu-sandbox.py"
+LU_SANDBOX_JS="$SCRIPT_DIR/evejs-linux-lu-sandbox.js"
 STALE_CLEANUP_SOURCE="$SCRIPT_DIR/evejs-stale-processes.sh"
 UPDATER_SOURCE="$SCRIPT_DIR/evejs-linux-update.py"
 UPDATER_WRAPPER_SOURCE="$SCRIPT_DIR/update-evejs-linux.sh"
@@ -79,6 +81,7 @@ ARG_LU_PLAN=""
 ARG_LU_CLIENT=""
 ARG_LU_DEST=""
 ARG_LU_MARKET=""
+ARG_LU_SANDBOX=""
 LU_MODE=0
 
 while (($#)); do
@@ -103,6 +106,7 @@ while (($#)); do
         --lu-client) ARG_LU_CLIENT="${2:-}"; shift 2 ;;
         --lu-dest) ARG_LU_DEST="${2:-}"; shift 2 ;;
         --lu-market) ARG_LU_MARKET="${2:-}"; shift 2 ;;
+        --lu-sandbox) ARG_LU_SANDBOX="${2:-}"; shift 2 ;;
         -h|--help)
             cat <<'EOF'
 Usage:
@@ -131,6 +135,9 @@ Options:
                       belong to the stock EveJS install and --lu-client/--lu-dest/--lu-market to LU.
   --lu-market CHOICE  Market for a new LU install: lu (the LU Standard Market, default) or a stock
                       seed v1, v2, v3, v4 (LU's market rules may not work as intended on those).
+  --lu-sandbox CHOICE Sandbox options of a new LU world: default (the release's defaults, no questions) or a
+                      JSON file {"<option id>": value, ...} (ids and ranges: the LU Monitor's Sandbox tab).
+                      Default: ask whether to customize them.
   --lu-package FILE   lu-install / LU update from a local LU-<release>.tar.zst (needs --lu-sha256).
   --lu-sha256 HEX|FILE  Expected SHA-256 of --lu-package (the release's .sha256 file also works).
   --prefix CHOICE     Proton prefix: reuse (best existing EveJS prefix), new, or a prefix PATH.
@@ -2185,6 +2192,7 @@ install_runtime_compatibility_files() {
     if is_lu_install "$repo"; then
         [[ -f "$LU_LAUNCHER_SOURCE" && -f "$LU_RELEASE_SOURCE" ]] || die "The Living Universe launcher files are missing beside the installer."
         cp -a "$LU_RELEASE_SOURCE" "$tools/evejs-linux-lu-release.py"
+        cp -a "$LU_SANDBOX_PY" "$LU_SANDBOX_JS" "$tools/"
         chmod +x "$tools/evejs-linux-lu-release.py"
         cp -a "$LU_LAUNCHER_SOURCE" "$repo/evejs-linux-launcher.sh"
     else
@@ -2753,6 +2761,39 @@ choose_lu_market() {
     done
 }
 
+
+# The LU Monitor's Sandbox options (skill speed, rat loot, starting ISK, pilot count, feature switches) are chosen
+# BEFORE the install proceeds, so the new world's first start already runs with them. Sets LU_SANDBOX_FILE
+# (a JSON file of the values that differ from the defaults; empty file = all defaults).
+choose_lu_sandbox() {
+    LU_SANDBOX_FILE="$(mktemp -p "$WRAP_TMP")"
+    echo '{}' > "$LU_SANDBOX_FILE"
+    [[ -f "$LU_SANDBOX_PY" && -f "$LU_SANDBOX_JS" ]] || die "The LU Sandbox helper files are missing beside the installer."
+    if [[ "${ARG_LU_SANDBOX,,}" == "default" ]]; then
+        return 0
+    elif [[ -n "$ARG_LU_SANDBOX" ]]; then
+        [[ -f "$ARG_LU_SANDBOX" ]] || die "--lu-sandbox file not found: $ARG_LU_SANDBOX"
+        cp "$ARG_LU_SANDBOX" "$LU_SANDBOX_FILE"
+    else
+        ui_yesno "Living Universe Sandbox options" "The LU Monitor's Sandbox tab can change how your LU world plays: skill training speed, industry speed, rat loot, starting ISK, the number of AI pilots and several feature switches.\n\nChoose them now so the new world starts with them?\n\nChoose No to use the release's defaults. You can still change most of them later in the LU Monitor." || return 0
+        local ui_kind="text"
+        [[ "$UI" == "zenity" ]] && ui_kind="zenity"
+        python3 "$LU_SANDBOX_PY" choose --node "$NODE_BIN" --repo "$SOURCE_ROOT" --ui "$ui_kind" --out "$LU_SANDBOX_FILE" \
+            || die "The Sandbox options were not chosen. Nothing was changed."
+    fi
+    python3 "$LU_SANDBOX_PY" apply --dry --node "$NODE_BIN" --repo "$SOURCE_ROOT" --choices "$LU_SANDBOX_FILE" \
+        || die "Some Sandbox options are not allowed by this release (see above). Nothing was changed."
+}
+
+lu_sandbox_summary() {
+    python3 -I - "$LU_SANDBOX_FILE" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print("default" if not d else ", ".join(f"{k}={v}" for k, v in d.items()))
+PY
+}
+
+
 # Update an existing LU install from the latest (or --lu-tag) release.
 lu_update_existing() {
     local repo="$1" installed plan plan_rc plan_hash update_status
@@ -3102,6 +3143,11 @@ esac
 (( ${LU_STOCK_SEED:-0} )) && MARKET_LABEL="$MARKET_LABEL (stock seed on Living Universe: LU market rules may not apply)"
 ok "Market profile: $MARKET_LABEL"
 
+if (( LU_MODE )); then
+    choose_lu_sandbox
+    ok "Sandbox options: $(lu_sandbox_summary)"
+fi
+
 # Client
 if [[ -n "$ARG_CLIENT" ]]; then
     CLIENT_SELECTED="$(readlink -f "$ARG_CLIENT" 2>/dev/null || true)"
@@ -3150,7 +3196,7 @@ Steam Proton:
 
 Market:
   $MARKET_LABEL
-
+$( if (( LU_MODE )); then printf '\nSandbox options:\n  %s\n' "$(lu_sandbox_summary)"; fi)
 Linux runtime mode:
   $PLATFORM_MODE
 
@@ -3195,7 +3241,17 @@ if [[ -n "${STEAMOS_REPAIR_LOG:-}" ]]; then
         printf '%s' "$STEAMOS_REPAIR_LOG"
     } > "$EVEJS_REPO/STEAMOS-MINIMAL-REPAIR.txt"
 fi
-if (( LU_MODE )); then ok "Living Universe $LU_RELEASE installed by LU's own installer."; else ok "Clean repository extracted."; fi
+if (( LU_MODE )); then
+    ok "Living Universe $LU_RELEASE installed by LU's own installer."
+    if [[ "$(python3 -I -c 'import json,sys;print(len(json.load(open(sys.argv[1]))))' "$LU_SANDBOX_FILE")" != "0" ]]; then
+        stage "Applying the Sandbox options to the new world"
+        python3 "$LU_SANDBOX_PY" apply --node "$NODE_BIN" --repo "$EVEJS_REPO" --choices "$LU_SANDBOX_FILE" \
+            || die "The Sandbox options could not be saved (see above)."
+        ok "Sandbox options saved: $(lu_sandbox_summary)"
+    fi
+else
+    ok "Clean repository extracted."
+fi
 
 export PATH="$(dirname "$NODE_BIN"):$HOME/.cargo/bin:$PATH"
 

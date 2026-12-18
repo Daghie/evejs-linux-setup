@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 XPATCH_VERSION = "0.3.2"
-SETUP_VERSION = "v1.23"
+SETUP_VERSION = "v1.24"
 MOD_LU_PATH = Path("mods/x-eve-living-universe/loader.js")
 SCRIPT_DIR = Path(__file__).resolve().parent
 COMPAT_DIR = SCRIPT_DIR / "compatibility"
@@ -28,6 +28,12 @@ INTEGRATED_LU_DIR = SCRIPT_DIR / "integrated-lu"
 INTEGRATED_LU_MANIFEST = INTEGRATED_LU_DIR / "manifest.json"
 INTEGRATED_LU_INSTALL = Path("_local/evejs-linux-integrated-lu/install.json")
 XPATCH_INSTALL = Path("_local/x-eve-patch/install.json")
+# LU Dev Edition (local only): receipts written when Living Universe was copied into this folder.
+DIRECT_LU_INSTALL = Path("_local/living-universe-direct-deploy/install.json")
+DIRECT_LU_MANAGED = Path("_local/living-universe-direct-deploy/managed-install.json")
+# Living Universe installs made by this Setup through LU's own `lu-update.js install` (schema lu.full-install.v1).
+LU_FULL_INSTALL = Path("_local/lu-install/install.json")
+LU_STAMP = Path("config/lu-version.json")
 LOADER_LU_ROOT = Path("mods/x-eve-living-universe")
 XPATCH_SIGNATURES = (
     Path("evejs.config.x-eve.json"),
@@ -181,7 +187,7 @@ def match_stock_identity(repo: Path, version: str, records: list[dict]) -> tuple
 
 def record_release(repo: Path, release_dir: Path, zip_path: Path | None) -> dict:
     repo = repo.expanduser().resolve()
-    release_dir = release_dir.expanduser().absolute()
+    release_dir = release_dir.expanduser().resolve()
     version = read_evejs_version(release_dir)
     if read_evejs_version(repo) != version:
         raise CompatError(f"Installed version {read_evejs_version(repo)!r} is not the release version {version!r}.")
@@ -223,6 +229,97 @@ def detect_partial_xpatch(repo: Path) -> list[str]:
     return signatures
 
 
+def classify_direct_lu(repo: Path, version: str, build: int) -> dict:
+    """Accept Living Universe only when every installed LU file still matches its receipt."""
+    deployment = load_json(repo / DIRECT_LU_INSTALL)
+    managed = load_json(repo / DIRECT_LU_MANAGED)
+    if deployment.get("schema") != "living-universe-direct-deployment/2":
+        raise CompatError("Direct Living Universe deployment receipt has an unsupported schema.")
+    if managed.get("schema") != "living-universe-direct-managed-install/2":
+        raise CompatError("Direct Living Universe managed receipt has an unsupported schema.")
+    commit = str((deployment.get("source") or {}).get("candidateCommit") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise CompatError("Direct Living Universe receipt has no exact source commit.")
+    if str(managed.get("sourceCommit") or "") != commit:
+        raise CompatError("Direct Living Universe receipts disagree about the source commit.")
+    recorded_root = str(deployment.get("playableRoot") or "")
+    if recorded_root and Path(recorded_root).absolute() != repo:
+        raise CompatError("Direct Living Universe deployment receipt belongs to a different EveJS path.")
+    if str(deployment.get("evejsVersion") or "") != version:
+        raise CompatError(f"Living Universe was installed on EveJS {deployment.get('evejsVersion')!r}, but EveJS {version} is installed.")
+
+    records = managed.get("files") or []
+    if not records:
+        raise CompatError("Direct Living Universe managed receipt lists no files.")
+    for record in records:
+        rel = str(record.get("path") or "")
+        rel_path = Path(rel)
+        if not rel or rel_path.is_absolute() or ".." in rel_path.parts:
+            raise CompatError(f"Unsafe path in direct Living Universe receipt: {rel!r}")
+        installed = repo / rel_path
+        if not installed.is_file():
+            raise CompatError(f"Direct Living Universe managed file is missing: {rel}")
+        if record.get("kind") == "seeded-operator-config":
+            continue
+        actual_size = installed.stat().st_size
+        actual_hash = sha256_file(installed)
+        if actual_size != int(record.get("size", -1)) or actual_hash != str(record.get("sha256") or "").upper():
+            raise CompatError(
+                f"Direct Living Universe managed file changed: {rel}\n"
+                f"Expected: {record.get('size')} bytes {record.get('sha256')}\n"
+                f"Actual:   {actual_size} bytes {actual_hash}"
+            )
+
+    market_records = build_input_records(repo / "externalservices/market-server")
+    return {
+        "repo": str(repo), "mode": "integrated-lu",
+        "marketProfile": f"direct-lu-dev-v{version}-market",
+        "evejsVersion": version, "eveBuild": build,
+        "identityProof": f"Living Universe receipt {commit[:12]}",
+        "label": f"Living Universe dev {commit[:12]} on EveJS {version} (direct)",
+        "sourceDigest": build_source_digest(market_records), "marketInputCount": len(market_records),
+        "modLivingUniverseActive": False, "modLivingUniversePresent": (repo / MOD_LU_PATH).is_file(),
+        "loaderLivingUniverseEnabled": False, "loaderLivingUniverseDigest": "",
+        "integratedLivingUniverseActive": True,
+        "integratedAuthoritySha256": str(managed.get("sourceTreeSha256") or "").upper(),
+        "sourceCommit": commit,
+        "xpatchLivingUniverseActive": False, "xpatchVersion": "", "xpatchTrackedDigest": "",
+    }
+
+
+def classify_lu_full_install(repo: Path, version: str, build: int) -> dict:
+    """Accept an LU full install: LU's own install record + a valid release stamp.
+
+    File integrity of the program tree is LU's job (`lu-update.js repair`); this authority proves which
+    Market source is installed (its digest names the Market build) and that the stamp is coherent."""
+    record = load_json(repo / LU_FULL_INSTALL)
+    if record.get("schema") != "lu.full-install.v1":
+        raise CompatError("The Living Universe install record has an unsupported schema.")
+    stamp = load_json(repo / LU_STAMP)
+    commit = str(stamp.get("commit") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise CompatError("config/lu-version.json has no exact 40-hex commit; the Living Universe stamp is unusable.")
+    if not stamp.get("luRelease") or not isinstance(stamp.get("bundle"), int) or stamp["bundle"] <= 0:
+        raise CompatError("config/lu-version.json has no usable luRelease/bundle.")
+    if str(stamp.get("evejsVersion") or "") != version:
+        raise CompatError(f"The Living Universe stamp says EveJS {stamp.get('evejsVersion')!r}, but EveJS {version} is installed.")
+    market_records = build_input_records(repo / "externalservices/market-server")
+    return {
+        "repo": str(repo), "mode": "integrated-lu",
+        "marketProfile": f"lu-{stamp['luRelease']}-market",
+        "evejsVersion": version, "eveBuild": build,
+        "identityProof": f"Living Universe {stamp['luRelease']} (bundle {stamp['bundle']}) commit {commit[:12]}",
+        "label": f"Living Universe {stamp['luRelease']} (bundle {stamp['bundle']}) on EveJS {version}",
+        "sourceDigest": build_source_digest(market_records), "marketInputCount": len(market_records),
+        "modLivingUniverseActive": False, "modLivingUniversePresent": (repo / MOD_LU_PATH).is_file(),
+        "loaderLivingUniverseEnabled": False, "loaderLivingUniverseDigest": "",
+        "integratedLivingUniverseActive": True,
+        "integratedAuthoritySha256": "",
+        "sourceCommit": commit,
+        "xpatchLivingUniverseActive": False, "xpatchVersion": "", "xpatchTrackedDigest": "",
+    }
+
+
 def classify(repo: Path) -> dict:
     repo = repo.expanduser().resolve()
     if not repo.is_dir():
@@ -233,6 +330,15 @@ def classify(repo: Path) -> dict:
     build = read_supported_build(repo)
     if build is None:
         raise CompatError("tools/ClientSETUP/blue_patch_recipe.json names no supported EVE client build.")
+
+    if (repo / LU_FULL_INSTALL).is_file() and not (repo / INTEGRATED_LU_INSTALL).is_file() and not (repo / XPATCH_INSTALL).is_file():
+        return classify_lu_full_install(repo, version, build)
+    direct_state_present = (repo / DIRECT_LU_INSTALL).is_file()
+    direct_managed_present = (repo / DIRECT_LU_MANAGED).is_file()
+    if direct_state_present or direct_managed_present:
+        if not (direct_state_present and direct_managed_present):
+            raise CompatError("Direct Living Universe state is incomplete; both receipts are required.")
+        return classify_direct_lu(repo, version, build)
 
     mod_lu_present = (repo / MOD_LU_PATH).is_file()
     xpatch_state_present = (repo / XPATCH_INSTALL).is_file()
@@ -396,7 +502,7 @@ def prepare(repo: Path, cargo_arg: str | None, candidate_binary: str | None = No
         copy_build_inputs(repo, stage_source, records)
 
         if candidate_binary:
-            candidate = Path(candidate_binary).expanduser().absolute()
+            candidate = Path(candidate_binary).expanduser().resolve()
             if not candidate.is_file() or not os.access(candidate, os.X_OK):
                 raise CompatError(f"Candidate Market binary not found/executable: {candidate}")
             built_binary = stage / "market-server"
@@ -554,7 +660,7 @@ def unwrap_release_zip(zip_path: Path, out_dir: Path) -> Path:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="EveJS Stock-only runtime compatibility authority")
+    ap = argparse.ArgumentParser(description="EveJS Linux Setup runtime compatibility authority (stock EveJS and Living Universe)")
     sub = ap.add_subparsers(dest="command", required=True)
 
     for name in ("detect", "verify-runtime"):

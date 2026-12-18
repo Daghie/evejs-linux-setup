@@ -1,7 +1,8 @@
-# EveJS Universal Linux Setup v1.23 — Stock-Only
+# EveJS Universal Linux Setup v1.24
 
 Installs, updates and looks after **stock EveJS** (release 261126.2 or newer) on Linux, with a
-copied EVE client running under Steam Proton. It has **no Living Universe installation option**.
+copied EVE client running under Steam Proton. Since v1.24 it can also install and update
+**Living Universe (LU)** from its GitHub releases (see *Living Universe* below).
 
 ## Platforms
 
@@ -16,7 +17,8 @@ copied EVE client running under Steam Proton. It has **no Living Universe instal
 Run `./install-evejs-linux.sh` and choose:
 
 1. **Install EveJS** into an existing empty folder.
-2. **Update an existing installation** from a newer EveJS release ZIP. Your world, Market,
+2. **Update an existing installation** from a newer EveJS release ZIP (a Living Universe
+   folder is updated from its GitHub release instead). Your world, Market,
    settings and certificates stay in place (see *Updating* below).
 3. **Undo an update or reseed**: restore program files and/or data from a backup.
 4. **Reseed the Market** of an existing installation with one of the install-time seed
@@ -26,8 +28,45 @@ Run `./install-evejs-linux.sh` and choose:
 6. **List or delete backups.**
 7. **Use a shared Proton prefix** for an existing installation (see *Proton prefix* below).
 8. **Change which Proton build** an existing installation uses (see *Proton builds* below).
+9. **Install EveJS + Living Universe combined** (menu entry `lu-install`; `--mode lu-install`): LU is a
+   complete EveJS with Living Universe already in it, installed into one new empty folder.
 
 Non-interactive use: `./install-evejs-linux.sh --help`.
+
+## Living Universe (v1.24, tested against LU 261218.2)
+
+- **Install:** `./install-evejs-linux.sh --mode lu-install` asks what to install:
+  - **EveJS + Living Universe combined** (`--lu-plan lu`): one install in one new empty folder. (LU is a
+    complete EveJS with Living Universe already included.)
+  - **Two separate installs** (`--lu-plan both`): stock EveJS in one folder AND EveJS + Living Universe in another. Stock EveJS first, then LU in a
+    second folder. Each gets its own EVE client copy (the client trusts one local CA at a time); both reuse
+    the Proton build and prefix. Run one server at a time, they use the same ports. With `both`,
+    `--client/--dest/--market` belong to stock and `--lu-client/--lu-dest/--lu-market` to LU.
+  It downloads the latest release of `Daghie/living-universe` (or `--lu-tag vYYMMDD.N`, or a local
+  `--lu-package LU-<rel>.tar.zst --lu-sha256 <hex|file>`), checks its SHA-256 and installs it with LU's own
+  `tools/lu-update.js install`. Then the usual Linux install follows (Node 26, certificates, game database,
+  client copy, Proton). `zstd` is needed.
+- **Adding LU to an existing EveJS world is not possible yet.** LU installs always make a new world in a new
+  folder and never touch an existing EveJS folder. LU plans a supported "adopt world" command for LU 1.0.1.
+- **Sandbox options:** before the install starts you are asked whether to choose the LU Monitor's Sandbox
+  options for the new world (skill training speed, industry speed, rat loot, starting ISK, AI pilot count and
+  the LU feature switches). They are read from the release itself and saved through its own config manager, so
+  the first start already runs with them. `--lu-sandbox default` skips the question; `--lu-sandbox FILE.json`
+  (`{"<option id>": value}`) sets them without asking. Most can still be changed later in the LU Monitor.
+- **Market:** the LU Standard Market that ships with the release is the default (`--lu-market lu`). The stock
+  seeds v1-v4 can be chosen instead (`--lu-market v1`), after a warning that LU's market rules (starter shops,
+  start stock, seed stations) may not work on them. All four install on LU (tested), but LU's market rules were designed for its own Standard Market.
+- **Launcher:** an LU folder gets the Living Universe launcher (LU Monitor, Market topology sync).
+  Before anything starts it asks GitHub for the latest LU release. If one is newer you are asked
+  whether to update; **no** carries on with a normal start, **yes** shows LU's update plan, then
+  applies exactly that plan (verified backup first, undo with `node tools/lu-update.js undo-update`),
+  rebuilds the Market program if needed and asks about LU Corp Operations. Set
+  `EVEJS_LU_NO_UPDATE_CHECK=1` to skip the check.
+- **Update from the Setup:** *Update* on an LU folder does the same without starting the game.
+- **Not offered for LU folders:** restore, reseed and backups of this Setup (use `lu-update.js`
+  `restore`, `list`, `undo-update`). **SteamOS portable mode does not support LU yet.**
+- Release 261218.2 refuses folders made by launcher receipts from the public repo; folders made
+  by this Setup use LU's full-install record and are accepted.
 
 ## Proton builds
 

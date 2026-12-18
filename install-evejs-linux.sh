@@ -75,6 +75,10 @@ ARG_CLIENT_RECORDS=""
 ARG_LU_PACKAGE=""
 ARG_LU_SHA256=""
 ARG_LU_TAG=""
+ARG_LU_PLAN=""
+ARG_LU_CLIENT=""
+ARG_LU_DEST=""
+ARG_LU_MARKET=""
 LU_MODE=0
 
 while (($#)); do
@@ -95,6 +99,10 @@ while (($#)); do
         --lu-package) ARG_LU_PACKAGE="${2:-}"; shift 2 ;;
         --lu-sha256) ARG_LU_SHA256="${2:-}"; shift 2 ;;
         --lu-tag) ARG_LU_TAG="${2:-}"; shift 2 ;;
+        --lu-plan) ARG_LU_PLAN="${2:-}"; shift 2 ;;
+        --lu-client) ARG_LU_CLIENT="${2:-}"; shift 2 ;;
+        --lu-dest) ARG_LU_DEST="${2:-}"; shift 2 ;;
+        --lu-market) ARG_LU_MARKET="${2:-}"; shift 2 ;;
         -h|--help)
             cat <<'EOF'
 Usage:
@@ -118,6 +126,11 @@ Options:
                       records.json). Default: look in $EVEJS_CLIENT_RECORDS_ROOT/<build>, beside this
                       Setup in client-records/<build>, then extract them through Proton.
   --lu-tag TAG        lu-install / update of a Living Universe install: release tag (default: latest).
+  --lu-plan PLAN      lu-install: lu (Living Universe only, new folder) or both (stock EveJS, then Living
+                      Universe in a second folder). Default: ask. With both, --client/--dest/--market
+                      belong to the stock EveJS install and --lu-client/--lu-dest/--lu-market to LU.
+  --lu-market CHOICE  Market for a new LU install: lu (the LU Standard Market, default) or a stock
+                      seed v1, v2, v3, v4 (LU's market rules may not work as intended on those).
   --lu-package FILE   lu-install / LU update from a local LU-<release>.tar.zst (needs --lu-sha256).
   --lu-sha256 HEX|FILE  Expected SHA-256 of --lu-package (the release's .sha256 file also works).
   --prefix CHOICE     Proton prefix: reuse (best existing EveJS prefix), new, or a prefix PATH.
@@ -2657,6 +2670,89 @@ lu_prepare_market_runtime() {
         || die "Final Market runtime verification failed."
 }
 
+
+# What kind of Living Universe install: LU alone, or stock EveJS and LU side by side.
+ui_choose_lu_plan() {
+    local note="Living Universe is always installed as a NEW world in a NEW folder. Adding it to an existing EveJS world is not possible until LU 1.0.1; an existing EveJS folder is never touched."
+    case "$UI" in
+        zenity)
+            zenity --list --radiolist --title="Install Living Universe" --width=900 --height=330 \
+                --text="$note" --column="Use" --column="Choice" --column="Description" \
+                TRUE  "lu"   "Living Universe only, into a new empty folder" \
+                FALSE "both" "Stock EveJS and Living Universe side by side (two folders, two clients; run one server at a time)" \
+                --print-column=2
+            ;;
+        kdialog)
+            kdialog --title "Install Living Universe" --menu "$note" \
+                lu "Living Universe only, into a new empty folder" \
+                both "Stock EveJS and Living Universe side by side (two folders; run one server at a time)"
+            ;;
+        *)
+            local pick
+            printf '\n%s\n' "$note" >&2
+            printf '  [1] Living Universe only, into a new empty folder\n' >&2
+            printf '  [2] Stock EveJS and Living Universe side by side (two folders, two EVE client copies; run one server at a time)\n' >&2
+            read -r -p "Choose [1-2, default 1]: " pick
+            case "${pick:-1}" in 1) printf 'lu\n' ;; 2) printf 'both\n' ;; *) return 1 ;; esac
+            ;;
+    esac
+}
+
+# Market for a new LU world: the LU Standard Market (recommended) or one of the stock seeds.
+ui_choose_lu_market() {
+    case "$UI" in
+        zenity)
+            zenity --list --radiolist --title="Choose the Living Universe market" --width=980 --height=420 \
+                --text="The LU Standard Market is what LU is built and tested for. Stock seeds are allowed, but LU's market rules (starter shops, start stock, seed stations) may not work as intended on them." \
+                --column="Use" --column="Market" --column="Description" \
+                TRUE  "lu" "LU Standard Market (ships with the release) — recommended" \
+                FALSE "v1" "Stock v1: Synthetic Jita + New Caldari" \
+                FALSE "v2" "Stock v2: live TQ snapshot, Jita + NPC catalog (downloads; not yet tested with LU)" \
+                FALSE "v3" "Stock v3: cost-priced Jita 4-4 + authentic NPC catalog (not yet tested with LU)" \
+                FALSE "v4" "Stock v4: Iron Man, authentic NPC station orders only (downloads; not yet tested with LU)" \
+                --print-column=2
+            ;;
+        kdialog)
+            kdialog --title "Choose the Living Universe market" --menu \
+                "LU Standard Market is recommended; stock seeds may break LU's market rules." \
+                lu "LU Standard Market (recommended)" v1 "Stock v1: Synthetic Jita + New Caldari" \
+                v2 "Stock v2: live TQ snapshot" v3 "Stock v3: cost-priced Jita 4-4" v4 "Stock v4: Iron Man"
+            ;;
+        *)
+            local pick
+            printf '\nChoose the market for this Living Universe world:\n' >&2
+            printf '  [1] LU Standard Market (ships with the release) - recommended\n' >&2
+            printf '  [2] Stock v1 - Synthetic Jita + New Caldari\n' >&2
+            printf '  [3] Stock v2 - live TQ snapshot, Jita + NPC catalog (downloads)\n' >&2
+            printf '  [4] Stock v3 - cost-priced Jita 4-4 + authentic NPC catalog\n' >&2
+            printf '  [5] Stock v4 - Iron Man, authentic NPC station orders only (downloads)\n' >&2
+            read -r -p "Choose [1-5, default 1]: " pick
+            case "${pick:-1}" in 1) printf 'lu\n' ;; 2) printf 'v1\n' ;; 3) printf 'v2\n' ;; 4) printf 'v3\n' ;; 5) printf 'v4\n' ;; *) return 1 ;; esac
+            ;;
+    esac
+}
+
+# Asks until the player takes the LU market or confirms a stock seed. Prints lu-standard or v1..v4.
+choose_lu_market() {
+    local pick
+    while true; do
+        if [[ -n "$LU_MARKET_ARG" ]]; then
+            pick="${LU_MARKET_ARG,,}"; LU_MARKET_ARG=""
+        else
+            pick="$(ui_choose_lu_market)" || return 1
+        fi
+        case "$pick" in
+            lu|lu-standard) printf 'lu-standard\n'; return 0 ;;
+            v1|v2|v3|v4)
+                if ui_yesno "Stock market seed on Living Universe" "You chose the stock market seed $pick.\n\nLU's market rules (starter shops, start stock, seed stations, price correction) apply only to the LU Standard Market and may not work as intended on a stock seed. Only stock v1 has been tested with LU.\n\nUse stock seed $pick anyway?" >&2; then
+                    printf '%s\n' "$pick"; return 0
+                fi
+                ;;
+            *) ui_warn "Unknown market" "Choose lu, v1, v2, v3 or v4." >&2 ;;
+        esac
+    done
+}
+
 # Update an existing LU install from the latest (or --lu-tag) release.
 lu_update_existing() {
     local repo="$1" installed plan plan_rc plan_hash update_status
@@ -2820,6 +2916,35 @@ case "$SETUP_ACTION" in
         ;;
 esac
 
+# Living Universe: choose the plan; "both" first installs stock EveJS in a child run.
+LU_MARKET_ARG="${ARG_LU_MARKET:-}"
+if (( LU_MODE )); then
+    is_steamos_portable && die "Living Universe is not supported on SteamOS portable mode yet (its Market program needs a Rust build that the portable runtime does not carry). Nothing was changed."
+    LU_PLAN="${ARG_LU_PLAN,,}"
+    [[ -n "$LU_PLAN" ]] || LU_PLAN="$(ui_choose_lu_plan)" || exit 1
+    case "$LU_PLAN" in
+        lu) [[ -n "$LU_MARKET_ARG" ]] || LU_MARKET_ARG="$ARG_MARKET"; ARG_MARKET="" ;;
+        both)
+            child=("$SCRIPT_DIR/install-evejs-linux.sh" --mode install --no-launch)
+            (( FORCE_TEXT )) && child+=(--text)
+            [[ -n "$ARG_ZIP" ]] && child+=(--zip "$ARG_ZIP")
+            [[ -n "$ARG_CLIENT" ]] && child+=(--client "$ARG_CLIENT")
+            [[ -n "$ARG_DEST" ]] && child+=(--dest "$ARG_DEST")
+            [[ -n "$ARG_PROTON" ]] && child+=(--proton "$ARG_PROTON")
+            [[ -n "$ARG_MARKET" ]] && child+=(--market "$ARG_MARKET")
+            [[ -n "$ARG_PREFIX" ]] && child+=(--prefix "$ARG_PREFIX")
+            [[ -n "$ARG_CLIENT_RECORDS" ]] && child+=(--client-records "$ARG_CLIENT_RECORDS")
+            (( ARG_NO_DESKTOP )) && child+=(--no-desktop)
+            stage "Step 1 of 2: installing stock EveJS"
+            "${child[@]}" || die "The stock EveJS install did not complete, so Living Universe was not started. See the messages above."
+            stage "Step 2 of 2: installing Living Universe in its own folder"
+            ARG_CLIENT="$ARG_LU_CLIENT"; ARG_DEST="$ARG_LU_DEST"; ARG_MARKET=""; ARG_ZIP=""
+            # The second install can reuse the Proton build and prefix chosen for the first one.
+            [[ -n "$ARG_PREFIX" ]] || ARG_PREFIX="reuse"
+            ;;
+        *) die "Unknown --lu-plan '$LU_PLAN'. Choose lu or both." ;;
+    esac
+fi
 # Fresh installation continues through the established v1.7 path.
 if (( LU_MODE )) && is_steamos_portable; then
     die "Living Universe is not supported on SteamOS portable mode yet (its Market program needs a Rust build that the portable runtime does not carry). Nothing was changed."
@@ -2942,8 +3067,12 @@ fi
 
 # Market profile
 if (( LU_MODE )); then
-    MARKET_PROFILE="lu-standard"
-    MARKET_LABEL="Living Universe Standard Market (ships with the release)"
+    MARKET_PROFILE="$(choose_lu_market)" || die "No market was selected."
+    if [[ "$MARKET_PROFILE" == "lu-standard" ]]; then
+        MARKET_LABEL="Living Universe Standard Market (ships with the release)"
+    else
+        LU_STOCK_SEED=1
+    fi
 elif [[ -n "$ARG_MARKET" ]]; then
     MARKET_PROFILE="${ARG_MARKET,,}"
 else
@@ -2970,6 +3099,7 @@ case "$MARKET_PROFILE" in
         die "Unknown market profile '$MARKET_PROFILE'. Choose v1, v2, v3, or v4."
         ;;
 esac
+(( ${LU_STOCK_SEED:-0} )) && MARKET_LABEL="$MARKET_LABEL (stock seed on Living Universe: LU market rules may not apply)"
 ok "Market profile: $MARKET_LABEL"
 
 # Client
@@ -3178,7 +3308,7 @@ MARKET_DIR="$EVEJS_REPO/externalservices/market-server"
 MARKET_DB="$MARKET_DIR/data/generated/market.sqlite"
 mkdir -p "$(dirname "$MARKET_DB")"
 
-if (( LU_MODE )); then
+if (( LU_MODE )) && [[ "$MARKET_PROFILE" == "lu-standard" ]]; then
     # The LU Standard Market is a sealed file in the release: LU's own tool copies and verifies it.
     node "$EVEJS_REPO/tools/lu-update/standardMarket.js" install --root "$EVEJS_REPO" \
         || die "Could not install the LU Standard Market."
@@ -3186,9 +3316,12 @@ else
 case "$MARKET_PROFILE" in
     v1)
         MARKET_SEED_DIR="$EVEJS_REPO/tools/market-seed"
+        # LU's own market-seed (v1) has no --force; the folder is new, so there is nothing to overwrite.
+        V1_FORCE_ARGS=(--force)
+        (( LU_MODE )) && V1_FORCE_ARGS=()
         run_market_tool "$MARKET_SEED_DIR" market-seed \
             --config config/market-seed.local.toml \
-            build --force --preset jita_new_caldari
+            build "${V1_FORCE_ARGS[@]}" --preset jita_new_caldari
         ;;
     v2)
         MARKET_SEED_DIR="$EVEJS_REPO/tools/market-seederv2"

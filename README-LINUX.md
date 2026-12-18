@@ -34,11 +34,21 @@ Non-interactive use: `./install-evejs-linux.sh --help`.
 
 ## Living Universe (v1.24, tested against LU 261218.2)
 
-- **Install:** `./install-evejs-linux.sh --mode lu-install` downloads the latest release of
-  `Daghie/living-universe` (or `--lu-tag vYYMMDD.N`, or a local `--lu-package LU-<rel>.tar.zst --lu-sha256 <hex|file>`),
-  checks its SHA-256, and installs it with LU's own `tools/lu-update.js install`. The rest is the
-  usual Linux install (Node 26, certificates, game database, client copy, Proton). The Market is
-  LU's Standard Market that ships in the release (there is no seed profile to choose). `zstd` is needed.
+- **Install:** `./install-evejs-linux.sh --mode lu-install` asks what to install:
+  - **Living Universe only** (`--lu-plan lu`): into a new empty folder.
+  - **Stock EveJS and Living Universe side by side** (`--lu-plan both`): stock EveJS first, then LU in a
+    second folder. Each gets its own EVE client copy (the client trusts one local CA at a time); both reuse
+    the Proton build and prefix. Run one server at a time, they use the same ports. With `both`,
+    `--client/--dest/--market` belong to stock and `--lu-client/--lu-dest/--lu-market` to LU.
+  It downloads the latest release of `Daghie/living-universe` (or `--lu-tag vYYMMDD.N`, or a local
+  `--lu-package LU-<rel>.tar.zst --lu-sha256 <hex|file>`), checks its SHA-256 and installs it with LU's own
+  `tools/lu-update.js install`. Then the usual Linux install follows (Node 26, certificates, game database,
+  client copy, Proton). `zstd` is needed.
+- **Adding LU to an existing EveJS world is not possible yet.** LU installs always make a new world in a new
+  folder and never touch an existing EveJS folder. LU plans a supported "adopt world" command for LU 1.0.1.
+- **Market:** the LU Standard Market that ships with the release is the default (`--lu-market lu`). The stock
+  seeds v1-v4 can be chosen instead (`--lu-market v1`), after a warning that LU's market rules (starter shops,
+  start stock, seed stations) may not work on them. Only stock v1 has been tested with LU.
 - **Launcher:** an LU folder gets the Living Universe launcher (LU Monitor, Market topology sync).
   Before anything starts it asks GitHub for the latest LU release. If one is newer you are asked
   whether to update; **no** carries on with a normal start, **yes** shows LU's update plan, then

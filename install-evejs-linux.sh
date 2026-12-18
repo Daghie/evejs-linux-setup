@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EveJS Universal Linux Setup v1.23 — Stock-Only Edition (standard Linux + SteamOS portable)
+# EveJS Universal Linux Setup v1.24 — Stock EveJS + Living Universe (standard Linux + SteamOS portable for stock)
 # Target: EveJS 261126.2 and newer releases / EVE build named by each release's recipes
 # Architecture baseline: live-accepted v0.12.4.1 Universal Linux Installer v1.4
 #
@@ -13,7 +13,7 @@
 #     are listed below every official build and need an extra confirmation of their own.
 #   * Ask for the EVE TQ client and EveJS destination.
 #   * Preserve EveJS core as a clean baseline by default.
-#   * Deliberately provide no Living Universe installation path in this edition.
+#   * Install and update Living Universe (LU) from its GitHub releases through LU's own lu-update tool.
 #   * Support removable mods through mods/*/loader.js.
 #   * Reproduce the Linux fixes validated during Bazzite testing:
 #       - market daemon starts before the main game server
@@ -23,8 +23,8 @@
 #       - live TLS verification for XMPP 5222 and gateway 26003
 #       - Windows-visible Z:\ path supplied for the EveJS CA under Proton
 #
-# This installer is the Stock-only edition. It installs/updates clean EveJS only and never offers
-# Living Universe installation. Non-stock source states are detected and fail closed.
+# Stock EveJS installs/updates use the EveJS release zips. Living Universe is a separate action that
+# installs a verified LU release package; X-Patch and unknown source states still fail closed.
 # Client preparation modifies only the copied EVE client selected by the user.
 # ==============================================================================
 
@@ -38,10 +38,13 @@ INSTALLER_TESTED_BUILD="3724492"
 # EveJS 261126.2 declares engines.node ^26.13.1 in both package.json files.
 NODE_TARGET_MAJOR="26"
 NODE_TARGET_MIN="26.13.1"
-INSTALLER_CANDIDATE_NAME="v1.23 Stock-Only Edition"
+INSTALLER_CANDIDATE_NAME="v1.24 Stock + Living Universe Edition"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 LAUNCHER_SOURCE="$SCRIPT_DIR/evejs-linux-launcher.sh"
+LU_LAUNCHER_SOURCE="$SCRIPT_DIR/evejs-linux-launcher-lu.sh"
+LU_RELEASE_SOURCE="$SCRIPT_DIR/evejs-linux-lu-release.py"
+LU_RELEASE_CACHE="$HOME/.local/share/evejs-linux/lu-releases"
 STALE_CLEANUP_SOURCE="$SCRIPT_DIR/evejs-stale-processes.sh"
 UPDATER_SOURCE="$SCRIPT_DIR/evejs-linux-update.py"
 UPDATER_WRAPPER_SOURCE="$SCRIPT_DIR/update-evejs-linux.sh"
@@ -69,6 +72,10 @@ ARG_EXISTING=""
 ARG_BACKUP=""
 ARG_PREFIX=""
 ARG_CLIENT_RECORDS=""
+ARG_LU_PACKAGE=""
+ARG_LU_SHA256=""
+ARG_LU_TAG=""
+LU_MODE=0
 
 while (($#)); do
     case "$1" in
@@ -85,6 +92,9 @@ while (($#)); do
         --backup) ARG_BACKUP="${2:-}"; shift 2 ;;
         --prefix) ARG_PREFIX="${2:-}"; shift 2 ;;
         --client-records) ARG_CLIENT_RECORDS="${2:-}"; shift 2 ;;
+        --lu-package) ARG_LU_PACKAGE="${2:-}"; shift 2 ;;
+        --lu-sha256) ARG_LU_SHA256="${2:-}"; shift 2 ;;
+        --lu-tag) ARG_LU_TAG="${2:-}"; shift 2 ;;
         -h|--help)
             cat <<'EOF'
 Usage:
@@ -100,12 +110,16 @@ Options:
   --market PROFILE    Market seed profile: v1, v2, v3, or v4 (v4 needs EveJS 261108.1 or newer).
   --no-launch         Do not launch EveJS when setup finishes.
   --no-desktop        Do not offer/create a desktop-menu shortcut.
-  --mode MODE         install, update, restore, reseed, compat, backups, prefix, or proton.
+  --mode MODE         install, lu-install, update, restore, reseed, compat, backups, prefix, or proton.
+                      lu-install installs Living Universe from its latest GitHub release.
   --existing PATH     Existing EveJS installation for update/restore/reseed/backups.
   --backup NAME       Backup folder name (under _backup/) for restore; default: newest.
   --client-records DIR  Folder of EVE client records for the release's client build (holds
                       records.json). Default: look in $EVEJS_CLIENT_RECORDS_ROOT/<build>, beside this
                       Setup in client-records/<build>, then extract them through Proton.
+  --lu-tag TAG        lu-install / update of a Living Universe install: release tag (default: latest).
+  --lu-package FILE   lu-install / LU update from a local LU-<release>.tar.zst (needs --lu-sha256).
+  --lu-sha256 HEX|FILE  Expected SHA-256 of --lu-package (the release's .sha256 file also works).
   --prefix CHOICE     Proton prefix: reuse (best existing EveJS prefix), new, or a prefix PATH.
                       Default: ask when a reusable EveJS prefix exists.
 EOF
@@ -399,11 +413,12 @@ ui_choose_setup_action() {
     case "$UI" in
         zenity)
             zenity --list --radiolist \
-                --title="EveJS Universal Linux Setup v1.23 — Stock Only" --width=980 --height=500 \
-                --text="Install EveJS, update an existing installation, or look after one. This Stock-only edition does not install Living Universe." \
+                --title="EveJS Universal Linux Setup v1.24" --width=980 --height=540 \
+                --text="Install EveJS or Living Universe, update an existing installation, or look after one." \
                 --column="Use" --column="Action" --column="Description" \
                 TRUE  "install"  "Install EveJS into an existing empty folder" \
-                FALSE "update"   "Update an existing EveJS installation from a newer release ZIP (keeps your world)" \
+                FALSE "lu-install" "Install Living Universe (latest release from GitHub) into an existing empty folder" \
+                FALSE "update"   "Update an existing installation: EveJS from a release ZIP, Living Universe from GitHub (keeps your world)" \
                 FALSE "restore"  "Undo an update or reseed: restore program files and/or world from a backup" \
                 FALSE "reseed"   "Reseed the Market of an existing installation (v1, v2, v3 or v4)" \
                 FALSE "compat"   "Prepare/verify runtime compatibility and refresh the launcher and tools" \
@@ -413,9 +428,10 @@ ui_choose_setup_action() {
                 --print-column=2
             ;;
         kdialog)
-            kdialog --title "EveJS Universal Linux Setup v1.23 — Stock Only" --menu \
+            kdialog --title "EveJS Universal Linux Setup v1.24" --menu \
                 "Choose what you want to do:" \
                 install "Install EveJS into an empty folder" \
+                lu-install "Install Living Universe (latest GitHub release) into an empty folder" \
                 update "Update an existing installation (keeps your world)" \
                 restore "Undo an update or reseed from a backup" \
                 reseed "Reseed the Market of an existing installation" \
@@ -426,8 +442,9 @@ ui_choose_setup_action() {
             ;;
         *)
             local pick
-            printf '\nEveJS Universal Linux Setup v1.23 — Stock Only\n' >&2
+            printf '\nEveJS Universal Linux Setup v1.24\n' >&2
             printf '  [1] Install EveJS\n' >&2
+            printf '  [10] Install Living Universe (latest GitHub release)\n' >&2
             printf '  [2] Update an existing installation (keeps your world)\n' >&2
             printf '  [3] Undo an update or reseed from a backup\n' >&2
             printf '  [4] Reseed the Market of an existing installation\n' >&2
@@ -436,7 +453,7 @@ ui_choose_setup_action() {
             printf '  [7] Use a shared Proton prefix for an existing installation\n' >&2
             printf '  [8] Change which Proton build an existing installation uses\n' >&2
             printf '  [9] Exit\n' >&2
-            read -r -p "Choose [1-9]: " pick
+            read -r -p "Choose [1-10]: " pick
             case "$pick" in
                 1) printf 'install\n' ;;
                 2) printf 'update\n' ;;
@@ -446,6 +463,7 @@ ui_choose_setup_action() {
                 6) printf 'backups\n' ;;
                 7) printf 'prefix\n' ;;
                 8) printf 'proton\n' ;;
+                10) printf 'lu-install\n' ;;
                 9|'') printf 'exit\n' ;;
                 *) return 1 ;;
             esac
@@ -2124,6 +2142,17 @@ Be aware that a stale EveJS process can recreate its old folder and can occupy I
 }
 
 
+# 0 when the folder is a Living Universe install (made by lu-update, or an older direct deploy).
+is_lu_install() {
+    [[ -f "$1/_local/lu-install/install.json" || -f "$1/_local/living-universe-direct-deploy/install.json" ]]
+}
+
+die_if_lu_install() {
+    local repo="$1" what="$2"
+    is_lu_install "$repo" || return 0
+    die "$repo is a Living Universe install. $what for Living Universe uses LU's own tool:\n  node tools/lu-update.js <backup|restore|list|undo-update|status> --install \"$repo\"\n(use Node 26). Nothing was changed."
+}
+
 install_runtime_compatibility_files() {
     local repo="$1"
     local tools="$repo/.evejs-linux-tools"
@@ -2140,7 +2169,14 @@ install_runtime_compatibility_files() {
     mkdir -p "$repo/tools"
     cp -a "$UPDATER_WRAPPER_SOURCE" "$repo/tools/update-evejs-linux.sh"
     chmod +x "$repo/tools/update-evejs-linux.sh"
-    cp -a "$LAUNCHER_SOURCE" "$repo/evejs-linux-launcher.sh"
+    if is_lu_install "$repo"; then
+        [[ -f "$LU_LAUNCHER_SOURCE" && -f "$LU_RELEASE_SOURCE" ]] || die "The Living Universe launcher files are missing beside the installer."
+        cp -a "$LU_RELEASE_SOURCE" "$tools/evejs-linux-lu-release.py"
+        chmod +x "$tools/evejs-linux-lu-release.py"
+        cp -a "$LU_LAUNCHER_SOURCE" "$repo/evejs-linux-launcher.sh"
+    else
+        cp -a "$LAUNCHER_SOURCE" "$repo/evejs-linux-launcher.sh"
+    fi
     cp -a "$STALE_CLEANUP_SOURCE" "$repo/evejs-stale-process-cleanup.sh"
     chmod +x "$repo/evejs-linux-launcher.sh" "$repo/evejs-stale-process-cleanup.sh"
 }
@@ -2534,7 +2570,7 @@ prepare_existing_runtime_compatibility() {
     fi
     install_runtime_compatibility_files "$repo"
     write_platform_config "$repo"
-    detection="$(python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" detect --repo "$repo" 2>&1)" || die "$detection\n\nThis Stock-only edition refuses Living Universe, X-Patch, and unknown/partial source states."
+    detection="$(python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" detect --repo "$repo" 2>&1)" || die "$detection\n\nThis Setup refuses X-Patch, older-loader Living Universe and unknown/partial source states."
     stage "Preparing source-matched stock Market runtime"
     if is_steamos_portable; then
         install_steamos_portable_payload "$repo" \
@@ -2549,10 +2585,122 @@ prepare_existing_runtime_compatibility() {
     fi
     python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" verify-runtime --repo "$repo" \
         || die "Stock runtime verification failed."
-    ui_info "Stock runtime compatibility ready" "The EveJS installation is ready for the v1.23 Stock-only Launcher.\nLauncher, client pre-check and tools/update-evejs-linux.sh were refreshed.\n\n$repo\n\n$detection"
+    ui_info "Stock runtime compatibility ready" "The EveJS installation is ready for the v1.24 Launcher.\nLauncher, client pre-check and tools/update-evejs-linux.sh were refreshed.\n\n$repo\n\n$detection"
     exit 0
 }
 
+
+
+# ── Living Universe (LU) ──────────────────────────────────────────────────────
+# LU is installed and updated by the release's own tools/lu-update.js; this Setup fetches and
+# verifies the release package, runs that tool, and does the Linux-side steps around it.
+
+# Sets SOURCE_ROOT (unpacked release), LU_RELEASE, LU_TAG for the requested or latest release.
+lu_fetch_release() {
+    [[ -f "$LU_RELEASE_SOURCE" ]] || die "The LU release helper is missing beside the installer: $LU_RELEASE_SOURCE"
+    local tag="$ARG_LU_TAG" info
+    local -a fetch_args=()
+    if [[ -n "$ARG_LU_PACKAGE" ]]; then
+        [[ -f "$ARG_LU_PACKAGE" ]] || die "LU package not found: $ARG_LU_PACKAGE"
+        [[ -n "$ARG_LU_SHA256" ]] || die "--lu-package needs --lu-sha256 (the SHA-256 or the release's .sha256 file)."
+        if [[ -z "$tag" ]]; then
+            tag="$(basename "$ARG_LU_PACKAGE" | sed -n 's/^LU-\([0-9]\{6\}\.[0-9]\+\)\.tar\.zst$/\1/p')"
+            [[ -n "$tag" ]] || die "Could not read the release from $(basename "$ARG_LU_PACKAGE"); pass --lu-tag."
+        fi
+        fetch_args+=(--package "$(readlink -f "$ARG_LU_PACKAGE")" --sha256 "$ARG_LU_SHA256")
+    elif [[ -z "$tag" ]]; then
+        info="$(python3 -I "$LU_RELEASE_SOURCE" latest)" \
+            || die "Could not find the latest Living Universe release on GitHub (offline?). Nothing was changed."
+        tag="$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])["tag"])' "$info")"
+    fi
+    command -v zstd >/dev/null 2>&1 || die "'zstd' is required to unpack the Living Universe release. Install it with your package manager and rerun."
+    LU_TAG="v${tag#v}"
+    LU_RELEASE="${tag#v}"
+    SOURCE_ROOT="$(python3 -I "$LU_RELEASE_SOURCE" fetch --tag "$LU_TAG" --cache "$LU_RELEASE_CACHE" "${fetch_args[@]}")" \
+        || die "Could not download and verify Living Universe $LU_RELEASE. Nothing was changed."
+    [[ -d "$SOURCE_ROOT" ]] || die "The unpacked Living Universe release is missing: $SOURCE_ROOT"
+}
+
+# Reads EVEJS_VERSION and SUPPORTED_BUILD from an unpacked release folder.
+read_release_identity() {
+    local root="$1"
+    EVEJS_VERSION="$(python3 - "$root/config/version.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+print(c.get("evejsVersion") or c.get("version") or "")
+PY
+)"
+    [[ -n "$EVEJS_VERSION" ]] || die "Could not read the EveJS version from $root/config/version.json."
+    version_supported "$EVEJS_VERSION" || die "This release is EveJS $EVEJS_VERSION; this Setup supports EveJS $INSTALLER_MIN_VERSION or newer."
+    SUPPORTED_BUILD="$(python3 - "$root/tools/ClientSETUP/blue_patch_recipe.json" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["supportedBuild"])
+PY
+)"
+    [[ "$SUPPORTED_BUILD" =~ ^[0-9]+$ ]] || die "Invalid supportedBuild in the release's blue patch recipe."
+    if [[ "$SUPPORTED_BUILD" != "$INSTALLER_TESTED_BUILD" ]]; then
+        warn "This release targets EVE client build $SUPPORTED_BUILD; this Setup was tested with build $INSTALLER_TESTED_BUILD. The release's own patch recipes are used."
+    fi
+}
+
+# Builds and verifies the Market program for an LU install (Cargo; SteamOS portable is not supported for LU yet).
+lu_prepare_market_runtime() {
+    local repo="$1" market_dir="$1/externalservices/market-server" bin
+    stage "Building the Living Universe Market program"
+    ( cd "$market_dir" && "$CARGO_BIN" build --release ) || die "The Market program did not build."
+    bin="$market_dir/target/release/market-server"
+    [[ -x "$bin" ]] || die "Market server release binary was not created."
+    ( cd "$market_dir" && "$bin" --config config/market-server.local.toml doctor ) || die "The Market program failed its doctor check."
+    python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" prepare --repo "$repo" --candidate-binary "$bin" --cargo "$CARGO_BIN" \
+        || die "Could not prepare the verified Living Universe Market runtime."
+    python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" verify-runtime --repo "$repo" \
+        || die "Final Market runtime verification failed."
+}
+
+# Update an existing LU install from the latest (or --lu-tag) release.
+lu_update_existing() {
+    local repo="$1" installed plan plan_rc plan_hash update_status
+    installed="$(python3 -I "$LU_RELEASE_SOURCE" installed --install "$repo")" \
+        || die "$repo has no readable config/lu-version.json; it is not a Living Universe install this Setup can update."
+    lu_fetch_release
+    if [[ -z "$ARG_LU_TAG" && -z "$ARG_LU_PACKAGE" ]] && ! python3 -I "$LU_RELEASE_SOURCE" newer "$LU_RELEASE" "$installed"; then
+        ui_info "Living Universe is up to date" "Installed: $installed\nLatest release: $LU_RELEASE\n\nNothing to do."
+        exit 0
+    fi
+    stage "Checking the Living Universe update plan (nothing is changed)"
+    set +e
+    plan="$("$NODE_BIN" "$SOURCE_ROOT/tools/lu-update.js" update --install "$repo" --dry-run 2>&1)"; plan_rc=$?
+    set -e
+    printf '%s\n' "$plan"
+    (( plan_rc == 0 )) || die "The update cannot run (see above). Nothing was changed."
+    plan_hash="$(printf '%s\n' "$plan" | sed -n 's/^ *Plan hash \([0-9a-f]\{64\}\).*/\1/p' | head -n 1)"
+    [[ -n "$plan_hash" ]] || die "The plan carried no hash; refusing to run an unbound update."
+    ui_yesno "Update Living Universe" "Update $repo\nfrom LU $installed to LU $LU_RELEASE?\n\n$(printf '%s\n' "$plan" | head -n 12)\n\nYour world, market and settings are kept. A verified backup is taken first, and the update can be undone." || exit 0
+    set +e
+    "$NODE_BIN" "$SOURCE_ROOT/tools/lu-update.js" update --install "$repo" --yes --expect-plan "$plan_hash"
+    update_status=$?
+    set -e
+    (( update_status == 0 )) || die "The Living Universe update did not complete (exit $update_status). See the messages above; LU puts everything back on failure."
+    stage "Refreshing the Linux launcher and tools"
+    install_runtime_compatibility_files "$repo"
+    if ! python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" verify-runtime --repo "$repo" >/dev/null 2>&1; then
+        lu_prepare_market_runtime "$repo"
+    fi
+    lu_offer_corp_ops "$repo"
+    ui_info "Living Universe updated" "$repo is now LU $LU_RELEASE.\n\nThe first start is checked automatically and a bad first start is rolled back. To undo by hand:\n  node tools/lu-update.js undo-update --install \"$repo\""
+}
+
+# 261218.2 ships LU Corp Operations OFF and the update keeps the player's settings, so a world that
+# already ran Operations needs the key set before its first start (LU's set-corp-ops-on.py).
+lu_offer_corp_ops() {
+    local repo="$1" helper="$1/tools/lu-update/set-corp-ops-on.py" check
+    [[ -f "$helper" ]] || return 0
+    check="$(python3 -I "$helper" "$repo" --add-missing --dry-run 2>&1)" || return 0
+    [[ "$check" == *"already true"* ]] && return 0
+    if ui_yesno "Switch LU Corp Operations on?" "LU Corp Operations are off by default in this release.\nA world that already used them loses them on its next start unless they are switched on now.\n\nSwitch them on?"; then
+        python3 -I "$helper" "$repo" --add-missing || warn "Could not switch Operations on; the settings file was not changed."
+    fi
+}
 
 # ── Main wizard ───────────────────────────────────────────────────────────────
 trap '[[ -n "${WRAP_TMP:-}" ]] && rm -rf "$WRAP_TMP"; [[ -n "${INSPECT_TMP:-}" ]] && rm -rf "$INSPECT_TMP"; [[ -n "${HOST_TOOLCHAIN_REPORT:-}" && -f "${HOST_TOOLCHAIN_REPORT:-}" ]] && rm -f "$HOST_TOOLCHAIN_REPORT"; [[ -n "${PROTON_RECORDS:-}" && -f "${PROTON_RECORDS:-}" ]] && rm -f "$PROTON_RECORDS"' EXIT
@@ -2585,6 +2733,10 @@ case "$SETUP_ACTION" in
         ensure_node
         ensure_rust
         UPDATE_REPO="$(choose_existing_repo)" || exit 1
+        if is_lu_install "$UPDATE_REPO"; then
+            lu_update_existing "$UPDATE_REPO"
+            exit 0
+        fi
         if [[ -n "$ARG_ZIP" ]]; then
             UPDATE_ZIP="$(unwrap_release_zip "$(readlink -f "$ARG_ZIP")")" || die "Could not use $ARG_ZIP as an EveJS release."
         else
@@ -2610,6 +2762,7 @@ case "$SETUP_ACTION" in
     restore)
         command -v python3 >/dev/null 2>&1 || die "Python 3 is required for restore."
         RESTORE_REPO="$(choose_existing_repo)" || exit 1
+        die_if_lu_install "$RESTORE_REPO" "Restore"
         RESTORE_NAME="${ARG_BACKUP:-}"
         [[ -n "$RESTORE_NAME" ]] || RESTORE_NAME="$(choose_backup_name "$RESTORE_REPO")" || exit 1
         ui_yesno "Restore backup" "Restore $RESTORE_NAME into\n$RESTORE_REPO ?\n\nProgram files and data (world, Market, settings) go back to that backup. Progress made since then is lost, but the current state is kept as a new backup, so this can be undone too." || exit 0
@@ -2625,6 +2778,7 @@ case "$SETUP_ACTION" in
         ensure_node
         ensure_rust
         RESEED_REPO="$(choose_existing_repo)" || exit 1
+        die_if_lu_install "$RESEED_REPO" "Reseeding (the LU Standard Market ships with the release; LU does not build a market seed)"
         if [[ -n "$ARG_MARKET" ]]; then
             RESEED_PROFILE="${ARG_MARKET,,}"
         else
@@ -2638,6 +2792,7 @@ case "$SETUP_ACTION" in
     backups)
         command -v python3 >/dev/null 2>&1 || die "Python 3 is required for backup management."
         BACKUP_REPO="$(choose_existing_repo)" || exit 1
+        die_if_lu_install "$BACKUP_REPO" "Backups"
         run_updater "$BACKUP_REPO" list
         if ui_yesno "Delete old backups?" "Keep only the newest 3 backups in\n$BACKUP_REPO/_backup and delete the rest?"; then
             run_updater "$BACKUP_REPO" prune --keep 3 --yes
@@ -2653,17 +2808,22 @@ case "$SETUP_ACTION" in
         switch_existing_proton || exit 1
         ;;
     install) ;;
+    lu-install) LU_MODE=1 ;;
     *)
-        die "Unknown setup mode '$SETUP_ACTION'. Choose install, update, restore, reseed, compat, backups, prefix, or proton."
+        die "Unknown setup mode '$SETUP_ACTION'. Choose install, lu-install, update, restore, reseed, compat, backups, prefix, or proton."
         ;;
 esac
 
 # Fresh installation continues through the established v1.7 path.
+if (( LU_MODE )) && is_steamos_portable; then
+    die "Living Universe is not supported on SteamOS portable mode yet (its Market program needs a Rust build that the portable runtime does not carry). Nothing was changed."
+fi
 check_system_tools
 ensure_native_build_environment
 ensure_node
 ensure_rust
 
+(( LU_MODE )) && { [[ -f "$LU_LAUNCHER_SOURCE" && -f "$LU_RELEASE_SOURCE" ]] || die "The Living Universe launcher files are missing beside the installer."; }
 [[ -f "$LAUNCHER_SOURCE" ]] || die "Launcher template is missing beside the installer: $LAUNCHER_SOURCE"
 [[ -f "$STALE_CLEANUP_SOURCE" ]] || die "Stale-process cleanup tool is missing beside the installer: $STALE_CLEANUP_SOURCE"
 [[ -f "$UPDATER_SOURCE" && -f "$UPDATER_WRAPPER_SOURCE" ]] || die "Updater is missing beside the installer: $UPDATER_SOURCE"
@@ -2675,13 +2835,12 @@ ensure_rust
 preflight_existing_evejs_processes
 
 ui_info "EveJS Universal Linux Setup" \
-"This Stock-only edition installs a clean EveJS release ($INSTALLER_MIN_VERSION or newer) and prepares a copied EVE client for local play.
+"This Setup installs a clean EveJS release ($INSTALLER_MIN_VERSION or newer), or the latest Living Universe release from GitHub, and prepares a copied EVE client for local play.
 
 It is designed for mainstream x86_64 Linux distributions with Steam installed. SteamOS automatically uses a verified portable runtime and an unprivileged localhost HTTPS port.
 
 The installer:
-• installs clean EveJS only, and adds tools/update-evejs-linux.sh for later updates;
-• deliberately does not offer Living Universe installation;
+• installs clean EveJS (with tools/update-evejs-linux.sh for later updates) or Living Universe (updated by LU's own tool);
 • creates a fresh database and certificates;
 • prepares the standalone market;
 • supports removable mods through mods/*/loader.js;
@@ -2695,8 +2854,12 @@ will not create the destination folder for you.
 
 Do not select the EVE installation you use for normal Tranquility play."
 
-# EveJS ZIP
-if [[ -n "$ARG_ZIP" ]]; then
+# EveJS ZIP (or, for Living Universe, the verified LU release package)
+if (( LU_MODE )); then
+    lu_fetch_release
+    read_release_identity "$SOURCE_ROOT"
+    SOURCE_ZIP=""
+elif [[ -n "$ARG_ZIP" ]]; then
     SOURCE_ZIP="$(readlink -f "$ARG_ZIP" 2>/dev/null || true)"
     [[ -f "$SOURCE_ZIP" ]] || die "EveJS ZIP not found: $ARG_ZIP"
     SOURCE_ZIP="$(unwrap_release_zip "$SOURCE_ZIP")" || die "Could not use $ARG_ZIP as an EveJS release."
@@ -2742,7 +2905,11 @@ Please select the correct file."
     fi
     inspect_evejs_archive "$SOURCE_ZIP"
 fi
-ok "Selected EveJS v$EVEJS_VERSION (client build $SUPPORTED_BUILD)"
+if (( LU_MODE )); then
+    ok "Selected Living Universe $LU_RELEASE on EveJS v$EVEJS_VERSION (client build $SUPPORTED_BUILD)"
+else
+    ok "Selected EveJS v$EVEJS_VERSION (client build $SUPPORTED_BUILD)"
+fi
 
 # Steam Proton: official Steam releases plus community builds from compatibilitytools.d.
 PROTON_RECORDS="$(mktemp)"
@@ -2768,13 +2935,17 @@ else
 fi
 
 # Market profile
-if [[ -n "$ARG_MARKET" ]]; then
+if (( LU_MODE )); then
+    MARKET_PROFILE="lu-standard"
+    MARKET_LABEL="Living Universe Standard Market (ships with the release)"
+elif [[ -n "$ARG_MARKET" ]]; then
     MARKET_PROFILE="${ARG_MARKET,,}"
 else
     MARKET_PROFILE="$(ui_choose_market "$(release_has_v4_seeder "$SOURCE_ROOT")")" || die "No market profile was selected."
 fi
 
 case "$MARKET_PROFILE" in
+    lu-standard) ;;
     v1)
         MARKET_LABEL="v1 — Synthetic Jita + New Caldari"
         ;;
@@ -2822,9 +2993,7 @@ else
     EVEJS_REPO="$(choose_existing_empty_destination)" || exit 1
 fi
 
-SUMMARY="EveJS release:
-  v$EVEJS_VERSION
-  $SOURCE_ZIP
+SUMMARY="$( if (( LU_MODE )); then printf 'Living Universe release:\n  LU %s on EveJS v%s\n  %s' "$LU_RELEASE" "$EVEJS_VERSION" "$SOURCE_ROOT"; else printf 'EveJS release:\n  v%s\n  %s' "$EVEJS_VERSION" "$SOURCE_ZIP"; fi)
 
 Required EVE build:
   $SUPPORTED_BUILD
@@ -2865,7 +3034,16 @@ Proceed with installation?" || exit 0
 stage "Extracting clean EveJS v$EVEJS_VERSION"
 [[ -d "$EVEJS_REPO" ]] || die "Selected EveJS destination no longer exists: $EVEJS_REPO"
 [[ -z "$(find "$EVEJS_REPO" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]] || die "Selected EveJS destination is no longer empty: $EVEJS_REPO"
-cp -a "$SOURCE_ROOT"/. "$EVEJS_REPO"/
+if (( LU_MODE )); then
+    # LU's installer makes the folder itself: it needs a destination that does not exist yet.
+    rmdir "$EVEJS_REPO" || die "Could not prepare the empty destination $EVEJS_REPO."
+    if ! "$NODE_BIN" "$SOURCE_ROOT/tools/lu-update.js" install --install "$EVEJS_REPO" --yes; then
+        mkdir -p "$EVEJS_REPO"
+        die "LU's installer did not complete. The empty destination folder was put back; nothing else was changed."
+    fi
+else
+    cp -a "$SOURCE_ROOT"/. "$EVEJS_REPO"/
+fi
 mkdir -p "$EVEJS_REPO/mods"
 
 if [[ -n "${HOST_TOOLCHAIN_REPORT:-}" && -f "$HOST_TOOLCHAIN_REPORT" ]]; then
@@ -2878,7 +3056,7 @@ if [[ -n "${STEAMOS_REPAIR_LOG:-}" ]]; then
         printf '%s' "$STEAMOS_REPAIR_LOG"
     } > "$EVEJS_REPO/STEAMOS-MINIMAL-REPAIR.txt"
 fi
-ok "Clean repository extracted."
+if (( LU_MODE )); then ok "Living Universe $LU_RELEASE installed by LU's own installer."; else ok "Clean repository extracted."; fi
 
 export PATH="$(dirname "$NODE_BIN"):$HOME/.cargo/bin:$PATH"
 
@@ -2991,6 +3169,11 @@ MARKET_DIR="$EVEJS_REPO/externalservices/market-server"
 MARKET_DB="$MARKET_DIR/data/generated/market.sqlite"
 mkdir -p "$(dirname "$MARKET_DB")"
 
+if (( LU_MODE )); then
+    # The LU Standard Market is a sealed file in the release: LU's own tool copies and verifies it.
+    node "$EVEJS_REPO/tools/lu-update/standardMarket.js" install --root "$EVEJS_REPO" \
+        || die "Could not install the LU Standard Market."
+else
 case "$MARKET_PROFILE" in
     v1)
         MARKET_SEED_DIR="$EVEJS_REPO/tools/market-seed"
@@ -3036,6 +3219,7 @@ case "$MARKET_PROFILE" in
             build --yes --reuse-download --order-filter iron-man
         ;;
 esac
+fi
 
 [[ -s "$MARKET_DB" ]] || die "Selected market seeder did not produce market.sqlite."
 
@@ -3073,9 +3257,11 @@ else
 fi
 
 install_runtime_compatibility_files "$EVEJS_REPO"
-python3 "$EVEJS_REPO/.evejs-linux-tools/evejs-linux-update.py" --repo "$EVEJS_REPO" \
-    record-install --release-dir "$SOURCE_ROOT" --zip "$SOURCE_ZIP" \
-    || die "Could not record the installed EveJS release."
+if (( ! LU_MODE )); then
+    python3 "$EVEJS_REPO/.evejs-linux-tools/evejs-linux-update.py" --repo "$EVEJS_REPO" \
+        record-install --release-dir "$SOURCE_ROOT" --zip "$SOURCE_ZIP" \
+        || die "Could not record the installed EveJS release."
+fi
 
 CONFIG="$EVEJS_REPO/.evejs-linux.conf"
 {
@@ -3141,7 +3327,7 @@ Mod convention:
   mods/<mod-name>/loader.js
 
 The launcher discovers ordinary immediate mods/*/loader.js and supplies them through
-Node --require before the normal EveJS server entry point. This Stock-only Setup does not install Living Universe. Living Universe, X-Patch and unknown integrated source states fail closed.
+Node --require before the normal EveJS server entry point. $( if (( LU_MODE )); then echo "This is a Living Universe install (LU $LU_RELEASE). Update it with this Setup (Update) or when the launcher offers it; LU's own tool is tools/lu-update.js."; else echo "This Stock-only install does not contain Living Universe. Living Universe (older loader/X-Patch) and unknown source states fail closed."; fi)
 EOF
 
 ok "Launcher installed: $EVEJS_REPO/evejs-linux-launcher.sh"
@@ -3154,7 +3340,7 @@ if (( ! ARG_NO_DESKTOP )); then
         cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=EveJS $EVEJS_VERSION
+Name=$( (( LU_MODE )) && echo "Living Universe $LU_RELEASE" || echo "EveJS $EVEJS_VERSION" )
 Comment=Local EveJS server + EVE client
 Exec=/bin/bash "$EVEJS_REPO/evejs-linux-launcher.sh"
 Terminal=true

@@ -1,0 +1,22 @@
+VERIFY v1.24 (test build) - Setup + Living Universe support, tested 18 Dec 2026
+Stock line base: v1.23 (EveJS 261130.2, client build 3724492). Living Universe tested: release 261218.2.
+
+PASSED (run on Fedora, conventional Linux, Proton 11.0, Node 26):
+- lu-install, network on, no listening ports: latest release found on GitHub, SHA-256 verified,
+  installed by LU's own `lu-update.js install`, npm ci, certificates, game database (SDE + client records),
+  LU Standard Market installed, Market program built and verified, client copy patched, LU launcher installed.
+  Exit 0. `detect` = "Living Universe 261218.2 (bundle 31) on EveJS 261130.2"; `verify-runtime` finds the
+  built Market binary for that source digest.
+- Launcher update check (isolated function harness, real terminal): newer release -> prompt; "n" continues the
+  normal start; "y" downloads, verifies the checksum, unpacks and shows LU's dry run; a refused plan stops safely.
+
+NOT TESTED (needs LU 261218.3 or a second LU release):
+- A real LU update (apply step, Market rebuild, Corp Operations prompt, first-start auto-confirm).
+- Launching the game server, Market and client from an LU install made by this Setup.
+- Setup "Update" on an LU folder, `--lu-package`/`--lu-tag`, KDE/zenity dialogs for the new menu entry.
+- SteamOS (LU is refused there on purpose), restore/undo after an LU update.
+- The stock paths were not re-run in full for v1.24; only syntax checks and the unchanged code paths.
+
+NOTES:
+- The Market file is changed by its first open (hash differs from the release's after `doctor`); expected.
+- Release 261218.2's updater refuses launcher-receipt folders; this Setup uses LU's full-install record.

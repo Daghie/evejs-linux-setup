@@ -119,15 +119,15 @@ Options:
   --no-launch         Do not launch EveJS when setup finishes.
   --no-desktop        Do not offer/create a desktop-menu shortcut.
   --mode MODE         install, lu-install, update, restore, reseed, compat, backups, prefix, or proton.
-                      lu-install installs Living Universe from its latest GitHub release.
+                      lu-install installs EveJS and Living Universe combined (one folder, latest LU release from GitHub).
   --existing PATH     Existing EveJS installation for update/restore/reseed/backups.
   --backup NAME       Backup folder name (under _backup/) for restore; default: newest.
   --client-records DIR  Folder of EVE client records for the release's client build (holds
                       records.json). Default: look in $EVEJS_CLIENT_RECORDS_ROOT/<build>, beside this
                       Setup in client-records/<build>, then extract them through Proton.
   --lu-tag TAG        lu-install / update of a Living Universe install: release tag (default: latest).
-  --lu-plan PLAN      lu-install: lu (Living Universe only, new folder) or both (stock EveJS, then Living
-                      Universe in a second folder). Default: ask. With both, --client/--dest/--market
+  --lu-plan PLAN      lu-install: lu (EveJS + Living Universe combined, one new folder) or both (stock EveJS, then
+                      Living Universe in a second folder). Default: ask. With both, --client/--dest/--market
                       belong to the stock EveJS install and --lu-client/--lu-dest/--lu-market to LU.
   --lu-market CHOICE  Market for a new LU install: lu (the LU Standard Market, default) or a stock
                       seed v1, v2, v3, v4 (LU's market rules may not work as intended on those).
@@ -430,7 +430,7 @@ ui_choose_setup_action() {
                 --text="Install EveJS or Living Universe, update an existing installation, or look after one." \
                 --column="Use" --column="Action" --column="Description" \
                 TRUE  "install"  "Install EveJS into an existing empty folder" \
-                FALSE "lu-install" "Install Living Universe (latest release from GitHub) into an existing empty folder" \
+                FALSE "lu-install" "Install EveJS + Living Universe combined (latest LU release from GitHub) into an existing empty folder" \
                 FALSE "update"   "Update an existing installation: EveJS from a release ZIP, Living Universe from GitHub (keeps your world)" \
                 FALSE "restore"  "Undo an update or reseed: restore program files and/or world from a backup" \
                 FALSE "reseed"   "Reseed the Market of an existing installation (v1, v2, v3 or v4)" \
@@ -444,7 +444,7 @@ ui_choose_setup_action() {
             kdialog --title "EveJS Universal Linux Setup v1.24" --menu \
                 "Choose what you want to do:" \
                 install "Install EveJS into an empty folder" \
-                lu-install "Install Living Universe (latest GitHub release) into an empty folder" \
+                lu-install "Install EveJS + Living Universe combined (latest LU release) into an empty folder" \
                 update "Update an existing installation (keeps your world)" \
                 restore "Undo an update or reseed from a backup" \
                 reseed "Reseed the Market of an existing installation" \
@@ -457,7 +457,7 @@ ui_choose_setup_action() {
             local pick
             printf '\nEveJS Universal Linux Setup v1.24\n' >&2
             printf '  [1] Install EveJS\n' >&2
-            printf '  [10] Install Living Universe (latest GitHub release)\n' >&2
+            printf '  [10] Install EveJS + Living Universe combined (latest LU release, one empty folder)\n' >&2
             printf '  [2] Update an existing installation (keeps your world)\n' >&2
             printf '  [3] Undo an update or reseed from a backup\n' >&2
             printf '  [4] Reseed the Market of an existing installation\n' >&2
@@ -2673,25 +2673,25 @@ lu_prepare_market_runtime() {
 
 # What kind of Living Universe install: LU alone, or stock EveJS and LU side by side.
 ui_choose_lu_plan() {
-    local note="Living Universe is always installed as a NEW world in a NEW folder. Adding it to an existing EveJS world is not possible until LU 1.0.1; an existing EveJS folder is never touched."
+    local note="Living Universe comes as a complete EveJS with Living Universe already combined in it, always as a NEW world in a NEW folder. Adding it to an existing EveJS world is not possible until LU 1.0.1; an existing EveJS folder is never touched."
     case "$UI" in
         zenity)
             zenity --list --radiolist --title="Install Living Universe" --width=900 --height=330 \
                 --text="$note" --column="Use" --column="Choice" --column="Description" \
-                TRUE  "lu"   "Living Universe only, into a new empty folder" \
-                FALSE "both" "Stock EveJS and Living Universe side by side (two folders, two clients; run one server at a time)" \
+                TRUE  "lu"   "EveJS + Living Universe combined: one install in one new empty folder (LU already includes EveJS)" \
+                FALSE "both" "Two separate installs: stock EveJS in one folder AND EveJS + Living Universe in another (two clients; run one server at a time)" \
                 --print-column=2
             ;;
         kdialog)
             kdialog --title "Install Living Universe" --menu "$note" \
-                lu "Living Universe only, into a new empty folder" \
-                both "Stock EveJS and Living Universe side by side (two folders; run one server at a time)"
+                lu "EveJS + Living Universe combined: one install in one new empty folder" \
+                both "Two separate installs: stock EveJS and EveJS + Living Universe (two folders; run one server at a time)"
             ;;
         *)
             local pick
             printf '\n%s\n' "$note" >&2
-            printf '  [1] Living Universe only, into a new empty folder\n' >&2
-            printf '  [2] Stock EveJS and Living Universe side by side (two folders, two EVE client copies; run one server at a time)\n' >&2
+            printf '  [1] EveJS + Living Universe combined: one install in one new empty folder (LU already includes EveJS)\n' >&2
+            printf '  [2] Two separate installs: stock EveJS in one folder AND EveJS + Living Universe in another (two EVE client copies; run one server at a time)\n' >&2
             read -r -p "Choose [1-2, default 1]: " pick
             case "${pick:-1}" in 1) printf 'lu\n' ;; 2) printf 'both\n' ;; *) return 1 ;; esac
             ;;

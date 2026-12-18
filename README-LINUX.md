@@ -28,15 +28,17 @@ Run `./install-evejs-linux.sh` and choose:
 6. **List or delete backups.**
 7. **Use a shared Proton prefix** for an existing installation (see *Proton prefix* below).
 8. **Change which Proton build** an existing installation uses (see *Proton builds* below).
-9. **Install Living Universe** (menu entry `lu-install`; `--mode lu-install`).
+9. **Install EveJS + Living Universe combined** (menu entry `lu-install`; `--mode lu-install`): LU is a
+   complete EveJS with Living Universe already in it, installed into one new empty folder.
 
 Non-interactive use: `./install-evejs-linux.sh --help`.
 
 ## Living Universe (v1.24, tested against LU 261218.2)
 
 - **Install:** `./install-evejs-linux.sh --mode lu-install` asks what to install:
-  - **Living Universe only** (`--lu-plan lu`): into a new empty folder.
-  - **Stock EveJS and Living Universe side by side** (`--lu-plan both`): stock EveJS first, then LU in a
+  - **EveJS + Living Universe combined** (`--lu-plan lu`): one install in one new empty folder. (LU is a
+    complete EveJS with Living Universe already included.)
+  - **Two separate installs** (`--lu-plan both`): stock EveJS in one folder AND EveJS + Living Universe in another. Stock EveJS first, then LU in a
     second folder. Each gets its own EVE client copy (the client trusts one local CA at a time); both reuse
     the Proton build and prefix. Run one server at a time, they use the same ports. With `both`,
     `--client/--dest/--market` belong to stock and `--lu-client/--lu-dest/--lu-market` to LU.

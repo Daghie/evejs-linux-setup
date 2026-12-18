@@ -2707,9 +2707,9 @@ ui_choose_lu_market() {
                 --column="Use" --column="Market" --column="Description" \
                 TRUE  "lu" "LU Standard Market (ships with the release) — recommended" \
                 FALSE "v1" "Stock v1: Synthetic Jita + New Caldari" \
-                FALSE "v2" "Stock v2: live TQ snapshot, Jita + NPC catalog (downloads; not yet tested with LU)" \
-                FALSE "v3" "Stock v3: cost-priced Jita 4-4 + authentic NPC catalog (not yet tested with LU)" \
-                FALSE "v4" "Stock v4: Iron Man, authentic NPC station orders only (downloads; not yet tested with LU)" \
+                FALSE "v2" "Stock v2: live TQ snapshot, Jita + NPC catalog (downloads; installs on LU)" \
+                FALSE "v3" "Stock v3: cost-priced Jita 4-4 + authentic NPC catalog (installs on LU)" \
+                FALSE "v4" "Stock v4: Iron Man, authentic NPC station orders only (downloads; installs on LU)" \
                 --print-column=2
             ;;
         kdialog)
@@ -2744,7 +2744,7 @@ choose_lu_market() {
         case "$pick" in
             lu|lu-standard) printf 'lu-standard\n'; return 0 ;;
             v1|v2|v3|v4)
-                if ui_yesno "Stock market seed on Living Universe" "You chose the stock market seed $pick.\n\nLU's market rules (starter shops, start stock, seed stations, price correction) apply only to the LU Standard Market and may not work as intended on a stock seed. Only stock v1 has been tested with LU.\n\nUse stock seed $pick anyway?" >&2; then
+                if ui_yesno "Stock market seed on Living Universe" "You chose the stock market seed $pick.\n\nLU's market rules (starter shops, start stock, seed stations, price correction) apply only to the LU Standard Market and may not work as intended on a stock seed. The Setup installs all four on LU, but LU's market rules were only designed for its own Standard Market.\n\nUse stock seed $pick anyway?" >&2; then
                     printf '%s\n' "$pick"; return 0
                 fi
                 ;;
@@ -3308,6 +3308,10 @@ MARKET_DIR="$EVEJS_REPO/externalservices/market-server"
 MARKET_DB="$MARKET_DIR/data/generated/market.sqlite"
 mkdir -p "$(dirname "$MARKET_DB")"
 
+# LU's own seeders dropped the stock --yes (v2/v3/v4) and --force (v1) flags; the LU folder is new, so
+# there is nothing to confirm or overwrite.
+SEEDER_YES_ARGS=(--yes)
+(( LU_MODE )) && SEEDER_YES_ARGS=()
 if (( LU_MODE )) && [[ "$MARKET_PROFILE" == "lu-standard" ]]; then
     # The LU Standard Market is a sealed file in the release: LU's own tool copies and verifies it.
     node "$EVEJS_REPO/tools/lu-update/standardMarket.js" install --root "$EVEJS_REPO" \
@@ -3316,7 +3320,6 @@ else
 case "$MARKET_PROFILE" in
     v1)
         MARKET_SEED_DIR="$EVEJS_REPO/tools/market-seed"
-        # LU's own market-seed (v1) has no --force; the folder is new, so there is nothing to overwrite.
         V1_FORCE_ARGS=(--force)
         (( LU_MODE )) && V1_FORCE_ARGS=()
         run_market_tool "$MARKET_SEED_DIR" market-seed \
@@ -3328,7 +3331,7 @@ case "$MARKET_PROFILE" in
         [[ -f "$MARKET_SEED_DIR/Cargo.toml" ]] || die "This release's market-seederv2 is missing."
         run_market_tool "$MARKET_SEED_DIR" market-seederv2 \
             --config config/market-seederv2.local.toml \
-            build --yes --reuse-download
+            build "${SEEDER_YES_ARGS[@]}" --reuse-download
         ;;
     v3)
         MARKET_SEED_DIR="$EVEJS_REPO/tools/market-seederv3"
@@ -3349,7 +3352,7 @@ case "$MARKET_PROFILE" in
             --config config/market-seederv3.local.toml audit
 
         run_market_tool "$MARKET_SEED_DIR" market-seederv3 \
-            --config config/market-seederv3.local.toml build --yes
+            --config config/market-seederv3.local.toml build "${SEEDER_YES_ARGS[@]}"
         ;;
     v4)
         # Iron Man reuses the v2 importer and snapshot cache with its own config; the
@@ -3358,7 +3361,7 @@ case "$MARKET_PROFILE" in
         [[ -f "$MARKET_SEED_DIR/Cargo.toml" ]] || die "This release's market-seederv2 is missing."
         run_market_tool "$MARKET_SEED_DIR" market-seederv2 \
             --config ../market-seederv4/config/market-seederv4.local.toml \
-            build --yes --reuse-download --order-filter iron-man
+            build "${SEEDER_YES_ARGS[@]}" --reuse-download --order-filter iron-man
         ;;
 esac
 fi

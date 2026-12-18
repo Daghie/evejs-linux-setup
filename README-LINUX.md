@@ -50,7 +50,7 @@ Non-interactive use: `./install-evejs-linux.sh --help`.
   folder and never touch an existing EveJS folder. LU plans a supported "adopt world" command for LU 1.0.1.
 - **Market:** the LU Standard Market that ships with the release is the default (`--lu-market lu`). The stock
   seeds v1-v4 can be chosen instead (`--lu-market v1`), after a warning that LU's market rules (starter shops,
-  start stock, seed stations) may not work on them. Only stock v1 has been tested with LU.
+  start stock, seed stations) may not work on them. All four install on LU (tested), but LU's market rules were designed for its own Standard Market.
 - **Launcher:** an LU folder gets the Living Universe launcher (LU Monitor, Market topology sync).
   Before anything starts it asks GitHub for the latest LU release. If one is newer you are asked
   whether to update; **no** carries on with a normal start, **yes** shows LU's update plan, then

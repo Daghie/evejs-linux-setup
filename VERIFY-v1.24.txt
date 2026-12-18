@@ -15,8 +15,9 @@ PASSED (run on Fedora, conventional Linux, Proton 11.0, Node 26):
 - lu-install with stock seed v1 (confirmation shown): installed, verify-runtime OK. (LU's market-seed has no
   --force, so the Setup drops it for LU.) Starting the LU server on a stock-seeded market was not tested.
 
+- Stock seeds v2, v3 and v4 on LU: each installs and verifies (LU's seeders dropped the stock --yes flag, so the Setup omits it for LU; found by the owner's own test).
+
 NOT TESTED (needs LU 261218.3 or a second LU release):
-- Stock seeds v2, v3 and v4 on LU (their command lines were not checked against LU's changed seeders).
 - A real LU update (apply step, Market rebuild, Corp Operations prompt, first-start auto-confirm).
 - Launching the game server, Market and client from an LU install made by this Setup.
 - Setup "Update" on an LU folder, `--lu-package`/`--lu-tag`, KDE/zenity dialogs for the new menu entry.

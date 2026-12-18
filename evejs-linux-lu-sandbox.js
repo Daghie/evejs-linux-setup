@@ -80,6 +80,8 @@ function listAll({ config, features }) {
       id: s.id, group: s.group, label: s.label, kind: s.kind, unit: s.unit || "", value: s.value,
       choices: s.choices, minimum: s.minimum, maximum: s.maximum, integer: s.integer, choicesOnly: s.choicesOnly === true,
       note: s.note, applies: s.appliesText || "", locked: s.locked, lockedReason: s.lockedReason,
+      // The release's own per-choice rows (memory estimate, `experimental`, `level`), for the pilot count.
+      ...(s.choiceInfo ? { choiceInfo: s.choiceInfo } : {}),
     });
   }
   return { items, revision: read.revision };

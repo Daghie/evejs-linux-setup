@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +30,26 @@ def fmt(value) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return f"{value:,}" if isinstance(value, (int, float)) else str(value)
+
+
+EXPERIMENTAL_NOTE = ("Experimental: tested on big machines only. AI pilots may react more slowly. "
+                     "5,000 and 10,000 pilots are the stable sizes.")
+
+
+def info_for(item: dict, value) -> dict | None:
+    for row in item.get("choiceInfo") or []:
+        if row.get("value") == value:
+            return row
+    return None
+
+
+def is_experimental(item: dict, value) -> bool:
+    row = info_for(item, value)
+    return bool(row and row.get("experimental"))
+
+
+def label_for(item: dict, value) -> str:
+    return fmt(value) + (" (experimental)" if is_experimental(item, value) else "")
 
 
 def number_ok(item: dict, value: float) -> str | None:
@@ -70,7 +91,9 @@ def ask_text(items: list[dict]) -> dict:
         if item["kind"] == "boolean":
             prompt = "  on / off: "
         else:
-            choices = ", ".join(fmt(c) for c in (item["choices"] or []))
+            for row in item.get("choiceInfo") or []:
+                print(f"    {row.get('text', '')}")
+            choices = ", ".join(label_for(item, c) for c in (item["choices"] or []))
             prompt = f"  choices: {choices}" + ("" if item.get("choicesOnly") else " (or any value from "
                      f"{fmt(item['minimum'])} to {fmt(item['maximum'])})") + ": "
         while True:
@@ -96,6 +119,10 @@ def ask_text(items: list[dict]) -> dict:
                     continue
                 if item.get("integer") or float(value).is_integer():
                     value = int(value)
+            if item["kind"] == "number" and is_experimental(item, value):
+                print(f"  {EXPERIMENTAL_NOTE}")
+                if input("  Use this experimental size anyway? [y/N] ").strip().lower() not in ("y", "yes"):
+                    continue
             if value != default:
                 changes[item["id"]] = value
             break
@@ -119,14 +146,25 @@ def ask_zenity(items: list[dict]) -> dict | None:
             default = item["value"]
             rest = [c for c in (item["choices"] or []) if c != default]
             form.append(f"--add-combo={item['label']}" + (f" ({item['unit']})" if item.get("unit") else ""))
-            form.append("--combo-values=" + "|".join(fmt(c) for c in [default, *rest]))
-        out = zenity(form)
-        if out is None:
-            return None
-        for item, text in zip(numbers, out.split("|")):
-            value = parse_number(text)
-            if value is not None and value != item["value"]:
-                changes[item["id"]] = int(value) if float(value).is_integer() else value
+            form.append("--combo-values=" + "|".join(label_for(item, c) for c in [default, *rest]))
+        while True:
+            out = zenity(form)
+            if out is None:
+                return None
+            picked = {}
+            for item, text in zip(numbers, out.split("|")):
+                value = parse_number(re.sub(r"\s*\(.*\)\s*$", "", text))
+                if value is not None and value != item["value"]:
+                    picked[item["id"]] = int(value) if float(value).is_integer() else value
+            risky = [i for i in numbers if i["id"] in picked and is_experimental(i, picked[i["id"]])]
+            if risky:
+                sure = subprocess.run(["zenity", "--question", "--title=Experimental pilot count", "--width=520",
+                                       "--text=" + f"{risky[0]['label']}: {fmt(picked[risky[0]['id']])} is experimental.\n\n" + EXPERIMENTAL_NOTE
+                                       + "\n\nUse it anyway?"]).returncode == 0
+                if not sure:
+                    continue
+            changes.update(picked)
+            break
     if flags:
         rows: list[str] = []
         for item in flags:
@@ -167,6 +205,16 @@ def cmd_apply(args) -> int:
     for entry in result.get("applied", []):
         if not args.dry:
             print(f"  set {entry['id']} = {fmt(entry['value'])}")
+    if args.dry and result.get("ok"):
+        _c, listing, _e = run_node(args.node, "list", args.repo)
+        try:
+            items = {i["id"]: i for i in json.loads(listing)["items"]}
+            wanted = json.loads(Path(args.choices).read_text())
+            for key, value in wanted.items():
+                if key in items and is_experimental(items[key], value):
+                    print(f"NOTE: {items[key]['label']} {fmt(value)} is experimental. {EXPERIMENTAL_NOTE}", file=sys.stderr)
+        except (ValueError, KeyError):
+            pass
     for entry in result.get("refused", []):
         print(f"  REFUSED {entry['id']}: {entry['error']}", file=sys.stderr)
     return 0 if result.get("ok") else 1

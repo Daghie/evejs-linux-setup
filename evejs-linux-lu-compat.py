@@ -17,7 +17,7 @@ import tempfile
 XPATCH_VERSION = "0.3.2"
 SETUP_VERSION = "v1.24"
 MOD_LU_PATH = Path("mods/x-eve-living-universe/loader.js")
-SCRIPT_DIR = Path(__file__).absolute().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
 COMPAT_DIR = SCRIPT_DIR / "compatibility"
 STOCK_MANIFEST_GLOB = "market-stock-v*.json"
 # Written by the installer and tools/update-evejs-linux.sh from the official release
@@ -186,8 +186,8 @@ def match_stock_identity(repo: Path, version: str, records: list[dict]) -> tuple
 
 
 def record_release(repo: Path, release_dir: Path, zip_path: Path | None) -> dict:
-    repo = repo.expanduser().absolute()
-    release_dir = release_dir.expanduser().absolute()
+    repo = repo.expanduser().resolve()
+    release_dir = release_dir.expanduser().resolve()
     version = read_evejs_version(release_dir)
     if read_evejs_version(repo) != version:
         raise CompatError(f"Installed version {read_evejs_version(repo)!r} is not the release version {version!r}.")
@@ -321,7 +321,7 @@ def classify_lu_full_install(repo: Path, version: str, build: int) -> dict:
 
 
 def classify(repo: Path) -> dict:
-    repo = repo.expanduser().absolute()
+    repo = repo.expanduser().resolve()
     if not repo.is_dir():
         raise CompatError(f"EveJS directory not found: {repo}")
     version = read_evejs_version(repo)
@@ -385,7 +385,7 @@ def classify(repo: Path) -> dict:
     }
 
 def runtime_root_for(repo: Path) -> Path:
-    repo_abs = repo.expanduser().absolute()
+    repo_abs = repo.expanduser().resolve()
     identity = hashlib.sha256(str(repo_abs).encode()).hexdigest()[:16]
     return repo_abs.parent / ".evejs-linux-runtime" / identity
 
@@ -502,7 +502,7 @@ def prepare(repo: Path, cargo_arg: str | None, candidate_binary: str | None = No
         copy_build_inputs(repo, stage_source, records)
 
         if candidate_binary:
-            candidate = Path(candidate_binary).expanduser().absolute()
+            candidate = Path(candidate_binary).expanduser().resolve()
             if not candidate.is_file() or not os.access(candidate, os.X_OK):
                 raise CompatError(f"Candidate Market binary not found/executable: {candidate}")
             built_binary = stage / "market-server"

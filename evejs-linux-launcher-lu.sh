@@ -40,7 +40,7 @@
 set -uo pipefail
 IFS=$'\n\t'
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 CONFIG="$SCRIPT_DIR/.evejs-linux.conf"
 [[ -f "$CONFIG" ]] || { echo "[ERROR] Missing launcher config: $CONFIG" >&2; exit 1; }
 # shellcheck disable=SC1090
@@ -1601,7 +1601,10 @@ lu_update_check() {
     # A running server/market holds the world; the update tool would refuse. Skip quietly.
     local pid
     for pid in "$(read_pidfile "$PID_DIR/server.pid")" "$(read_pidfile "$PID_DIR/market.pid")"; do
-        is_pid_running "$pid" && return 0
+        if is_pid_running "$pid"; then
+            echo "  [LU UPDATE] Services of this install are already running; the update check is skipped."
+            return 0
+        fi
     done
 
     local info tag latest

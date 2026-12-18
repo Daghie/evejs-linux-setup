@@ -51,7 +51,7 @@ def release_info(repo: str, tag: str | None) -> dict:
     which = f"tags/{tag}" if tag else "latest"
     try:
         data = json.loads(http_get(API.format(repo=repo, which=which)))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+    except Exception as exc:
         raise ReleaseError(f"could not reach GitHub: {exc}") from exc
     name = str(data.get("tag_name") or "")
     if not parse_release(name):
@@ -96,7 +96,16 @@ def unpack(archive: Path, dest: Path) -> Path:
     zst.stdout.close()
     if zst.wait() != 0 or lst.returncode != 0:
         raise ReleaseError("the package is not a readable .tar.zst")
-    names = [n for n in lst.stdout.splitlines() if n]
+    verbose = subprocess.Popen(["zstd", "-dc", str(archive)], stdout=subprocess.PIPE)
+    vlst = subprocess.run(["tar", "-tv"], stdin=verbose.stdout, capture_output=True, text=True)
+    verbose.stdout.close()
+    verbose.wait()
+    for line in vlst.stdout.splitlines():
+        if line[:1] not in ("-", "d"):
+            raise ReleaseError(f"the package holds a link or special file, which is not allowed: {line.strip()[:120]}")
+    names = [n for n in lst.stdout.split("\n") if n]
+    if len(names) != len(vlst.stdout.splitlines()):
+        raise ReleaseError("the package holds file names this Setup refuses (odd characters)")
     tops = {n.split("/", 1)[0] for n in names}
     if len(tops) != 1:
         raise ReleaseError("the package must hold exactly one top folder")
@@ -175,7 +184,7 @@ def cmd_fetch(args):
             raise ReleaseError(f"the package stamp says {stamp.get('luRelease')!r}, not {release}")
         print(root)
         return 0
-    except (ReleaseError, urllib.error.URLError, OSError, ValueError) as exc:
+    except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
 

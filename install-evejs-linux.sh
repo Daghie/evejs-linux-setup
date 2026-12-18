@@ -2662,10 +2662,16 @@ lu_update_existing() {
     local repo="$1" installed plan plan_rc plan_hash update_status
     installed="$(python3 -I "$LU_RELEASE_SOURCE" installed --install "$repo")" \
         || die "$repo has no readable config/lu-version.json; it is not a Living Universe install this Setup can update."
+    if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -Eq ":(443|8443|5222|26000|26001|26002|26003|26400|40110|40111)$"; then
+        die "EveJS/Market listeners are active. Stop the EVE client, Game server and Market server before updating Living Universe. No files were changed."
+    fi
     lu_fetch_release
-    if [[ -z "$ARG_LU_TAG" && -z "$ARG_LU_PACKAGE" ]] && ! python3 -I "$LU_RELEASE_SOURCE" newer "$LU_RELEASE" "$installed"; then
-        ui_info "Living Universe is up to date" "Installed: $installed\nLatest release: $LU_RELEASE\n\nNothing to do."
-        exit 0
+    if ! python3 -I "$LU_RELEASE_SOURCE" newer "$LU_RELEASE" "$installed"; then
+        if [[ -z "$ARG_LU_TAG" && -z "$ARG_LU_PACKAGE" ]]; then
+            ui_info "Living Universe is up to date" "Installed: $installed\nLatest release: $LU_RELEASE\n\nNothing to do."
+            exit 0
+        fi
+        ui_yesno "Not a newer release" "LU $LU_RELEASE is not newer than the installed LU $installed. LU's update tool will refuse a downgrade unless it is a rollback it supports.\n\nShow its plan anyway?" || exit 0
     fi
     stage "Checking the Living Universe update plan (nothing is changed)"
     set +e
@@ -3038,8 +3044,11 @@ if (( LU_MODE )); then
     # LU's installer makes the folder itself: it needs a destination that does not exist yet.
     rmdir "$EVEJS_REPO" || die "Could not prepare the empty destination $EVEJS_REPO."
     if ! "$NODE_BIN" "$SOURCE_ROOT/tools/lu-update.js" install --install "$EVEJS_REPO" --yes; then
+        if [[ -e "$EVEJS_REPO" ]]; then
+            die "LU's installer did not complete and left $EVEJS_REPO behind. Check it before reusing the folder."
+        fi
         mkdir -p "$EVEJS_REPO"
-        die "LU's installer did not complete. The empty destination folder was put back; nothing else was changed."
+        die "LU's installer did not complete. The empty destination folder was recreated; nothing else was changed."
     fi
 else
     cp -a "$SOURCE_ROOT"/. "$EVEJS_REPO"/

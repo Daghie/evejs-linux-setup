@@ -2,7 +2,7 @@ VERIFY v1.24 (test build) - Setup + Living Universe support, tested 18 Dec 2026
 Stock line base: v1.23 (EveJS 261130.2, client build 3724492). Living Universe tested: release 261218.2.
 
 PASSED (run on Fedora, conventional Linux, Proton 11.0, Node 26):
-- lu-install, network on, no listening ports: latest release found on GitHub, SHA-256 verified,
+- lu-install (re-run after review fixes, same result), network on, no listening ports: latest release found on GitHub, SHA-256 verified,
   installed by LU's own `lu-update.js install`, npm ci, certificates, game database (SDE + client records),
   LU Standard Market installed, Market program built and verified, client copy patched, LU launcher installed.
   Exit 0. `detect` = "Living Universe 261218.2 (bundle 31) on EveJS 261130.2"; `verify-runtime` finds the

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EveJS Universal Linux Setup v1.24.1 — Stock EveJS + Living Universe (standard Linux + SteamOS portable for stock)
+# EveJS Universal Linux Setup v1.24.2 — Stock EveJS + Living Universe (standard Linux + SteamOS portable for stock)
 # Target: EveJS 261126.2 and newer releases / EVE build named by each release's recipes
 # Architecture baseline: live-accepted v0.12.4.1 Universal Linux Installer v1.4
 #
@@ -46,6 +46,7 @@ LU_LAUNCHER_SOURCE="$SCRIPT_DIR/evejs-linux-launcher-lu.sh"
 LU_RELEASE_SOURCE="$SCRIPT_DIR/evejs-linux-lu-release.py"
 LU_RELEASE_CACHE="$HOME/.local/share/evejs-linux/lu-releases"
 LU_SANDBOX_PY="$SCRIPT_DIR/evejs-linux-lu-sandbox.py"
+LU_PROGRESS_PY="$SCRIPT_DIR/evejs-linux-lu-progress.py"
 LU_SANDBOX_JS="$SCRIPT_DIR/evejs-linux-lu-sandbox.js"
 STALE_CLEANUP_SOURCE="$SCRIPT_DIR/evejs-stale-processes.sh"
 UPDATER_SOURCE="$SCRIPT_DIR/evejs-linux-update.py"
@@ -2193,6 +2194,7 @@ install_runtime_compatibility_files() {
         [[ -f "$LU_LAUNCHER_SOURCE" && -f "$LU_RELEASE_SOURCE" ]] || die "The Living Universe launcher files are missing beside the installer."
         cp -a "$LU_RELEASE_SOURCE" "$tools/evejs-linux-lu-release.py"
         cp -a "$LU_SANDBOX_PY" "$LU_SANDBOX_JS" "$tools/"
+        [[ -f "$LU_PROGRESS_PY" ]] && cp -a "$LU_PROGRESS_PY" "$tools/"
         chmod +x "$tools/evejs-linux-lu-release.py"
         cp -a "$LU_LAUNCHER_SOURCE" "$repo/evejs-linux-launcher.sh"
     else
@@ -2664,6 +2666,121 @@ PY
     fi
 }
 
+# What kind of Living Universe install: LU alone, or stock EveJS and LU side by side.
+ui_choose_lu_plan() {
+    local note="Living Universe comes as a complete EveJS with Living Universe already combined in it, always as a NEW world in a NEW folder. Adding it to an existing EveJS world is not possible until LU 1.0.1; an existing EveJS folder is never touched."
+    case "$UI" in
+        zenity)
+            zenity --list --radiolist --title="Install Living Universe" --width=900 --height=330 \
+                --text="$note" --column="Use" --column="Choice" --column="Description" \
+                TRUE  "lu"   "EveJS + Living Universe combined: one install in one new empty folder (LU already includes EveJS)" \
+                FALSE "both" "Two separate installs: stock EveJS in one folder AND EveJS + Living Universe in another (two clients; run one server at a time)" \
+                --print-column=2
+            ;;
+        kdialog)
+            kdialog --title "Install Living Universe" --menu "$note" \
+                lu "EveJS + Living Universe combined: one install in one new empty folder" \
+                both "Two separate installs: stock EveJS and EveJS + Living Universe (two folders; run one server at a time)"
+            ;;
+        *)
+            local pick
+            printf '\n%s\n' "$note" >&2
+            printf '  [1] EveJS + Living Universe combined: one install in one new empty folder (LU already includes EveJS)\n' >&2
+            printf '  [2] Two separate installs: stock EveJS in one folder AND EveJS + Living Universe in another (two EVE client copies; run one server at a time)\n' >&2
+            read -r -p "Choose [1-2, default 1]: " pick
+            case "${pick:-1}" in 1) printf 'lu\n' ;; 2) printf 'both\n' ;; *) return 1 ;; esac
+            ;;
+    esac
+}
+
+# Market for a new LU world: the LU Standard Market (recommended) or one of the stock seeds.
+ui_choose_lu_market() {
+    case "$UI" in
+        zenity)
+            zenity --list --radiolist --title="Choose the Living Universe market" --width=980 --height=420 \
+                --text="The LU Standard Market is what LU is built and tested for. Stock seeds are allowed, but LU's market rules (starter shops, start stock, seed stations) may not work as intended on them." \
+                --column="Use" --column="Market" --column="Description" \
+                TRUE  "lu" "LU Standard Market (ships with the release) — recommended" \
+                FALSE "v1" "Stock v1: Synthetic Jita + New Caldari" \
+                FALSE "v2" "Stock v2: live TQ snapshot, Jita + NPC catalog (downloads; installs on LU)" \
+                FALSE "v3" "Stock v3: cost-priced Jita 4-4 + authentic NPC catalog (installs on LU)" \
+                FALSE "v4" "Stock v4: Iron Man, authentic NPC station orders only (downloads; installs on LU)" \
+                --print-column=2
+            ;;
+        kdialog)
+            kdialog --title "Choose the Living Universe market" --menu \
+                "LU Standard Market is recommended; stock seeds may break LU's market rules." \
+                lu "LU Standard Market (recommended)" v1 "Stock v1: Synthetic Jita + New Caldari" \
+                v2 "Stock v2: live TQ snapshot" v3 "Stock v3: cost-priced Jita 4-4" v4 "Stock v4: Iron Man"
+            ;;
+        *)
+            local pick
+            printf '\nChoose the market for this Living Universe world:\n' >&2
+            printf '  [1] LU Standard Market (ships with the release) - recommended\n' >&2
+            printf '  [2] Stock v1 - Synthetic Jita + New Caldari\n' >&2
+            printf '  [3] Stock v2 - live TQ snapshot, Jita + NPC catalog (downloads)\n' >&2
+            printf '  [4] Stock v3 - cost-priced Jita 4-4 + authentic NPC catalog\n' >&2
+            printf '  [5] Stock v4 - Iron Man, authentic NPC station orders only (downloads)\n' >&2
+            read -r -p "Choose [1-5, default 1]: " pick
+            case "${pick:-1}" in 1) printf 'lu\n' ;; 2) printf 'v1\n' ;; 3) printf 'v2\n' ;; 4) printf 'v3\n' ;; 5) printf 'v4\n' ;; *) return 1 ;; esac
+            ;;
+    esac
+}
+
+# Asks until the player takes the LU market or confirms a stock seed. Prints lu-standard or v1..v4.
+choose_lu_market() {
+    local pick
+    while true; do
+        if [[ -n "$LU_MARKET_ARG" ]]; then
+            pick="${LU_MARKET_ARG,,}"; LU_MARKET_ARG=""
+        else
+            pick="$(ui_choose_lu_market)" || return 1
+        fi
+        case "$pick" in
+            lu|lu-standard) printf 'lu-standard\n'; return 0 ;;
+            v1|v2|v3|v4)
+                if ui_yesno "Stock market seed on Living Universe" "You chose the stock market seed $pick.\n\nLU's market rules (starter shops, start stock, seed stations, price correction) apply only to the LU Standard Market and may not work as intended on a stock seed. The Setup installs all four on LU, but LU's market rules were only designed for its own Standard Market.\n\nUse stock seed $pick anyway?" >&2; then
+                    printf '%s\n' "$pick"; return 0
+                fi
+                ;;
+            *) ui_warn "Unknown market" "Choose lu, v1, v2, v3 or v4." >&2 ;;
+        esac
+    done
+}
+
+
+# The LU Monitor's Sandbox options (skill speed, rat loot, starting ISK, pilot count, feature switches) are chosen
+# BEFORE the install proceeds, so the new world's first start already runs with them. Sets LU_SANDBOX_FILE
+# (a JSON file of the values that differ from the defaults; empty file = all defaults).
+choose_lu_sandbox() {
+    LU_SANDBOX_FILE="$(mktemp -p "$WRAP_TMP")"
+    echo '{}' > "$LU_SANDBOX_FILE"
+    [[ -f "$LU_SANDBOX_PY" && -f "$LU_SANDBOX_JS" ]] || die "The LU Sandbox helper files are missing beside the installer."
+    if [[ "${ARG_LU_SANDBOX,,}" == "default" ]]; then
+        return 0
+    elif [[ -n "$ARG_LU_SANDBOX" ]]; then
+        [[ -f "$ARG_LU_SANDBOX" ]] || die "--lu-sandbox file not found: $ARG_LU_SANDBOX"
+        cp "$ARG_LU_SANDBOX" "$LU_SANDBOX_FILE"
+    else
+        ui_yesno "Living Universe Sandbox options" "The LU Monitor's Sandbox tab can change how your LU world plays: skill training speed, industry speed, rat loot, starting ISK, the number of AI pilots and several feature switches.\n\nChoose them now so the new world starts with them?\n\nChoose No to use the release's defaults. You can still change most of them later in the LU Monitor." || return 0
+        local ui_kind="text"
+        [[ "$UI" == "zenity" ]] && ui_kind="zenity"
+        python3 "$LU_SANDBOX_PY" choose --node "$NODE_BIN" --repo "$SOURCE_ROOT" --ui "$ui_kind" --out "$LU_SANDBOX_FILE" \
+            || die "The Sandbox options were not chosen. Nothing was changed."
+    fi
+    python3 "$LU_SANDBOX_PY" apply --dry --node "$NODE_BIN" --repo "$SOURCE_ROOT" --choices "$LU_SANDBOX_FILE" \
+        || die "Some Sandbox options are not allowed by this release (see above). Nothing was changed."
+}
+
+lu_sandbox_summary() {
+    python3 -I - "$LU_SANDBOX_FILE" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print("default" if not d else ", ".join(f"{k}={v}" for k, v in d.items()))
+PY
+}
+
+
 # Update an existing LU install from the latest (or --lu-tag) release.
 lu_update_existing() {
     local repo="$1" installed plan plan_rc plan_hash update_status
@@ -2693,7 +2810,8 @@ lu_update_existing() {
     [[ -n "$plan_hash" ]] || die "The plan carried no hash; refusing to run an unbound update."
     ui_yesno "Update Living Universe" "Update $repo\nfrom LU $installed to LU $LU_RELEASE?\n\n$(printf '%s\n' "$plan" | head -n 12)\n\nYour world, market and settings are kept. A verified backup is taken first, and the update can be undone." || exit 0
     set +e
-    "$NODE_BIN" "$SOURCE_ROOT/tools/lu-update.js" update --install "$repo" --yes --expect-plan "$plan_hash"
+    echo "The progress bar below is an estimate: the verified backup of your data is the longest step and grows with your world."
+    python3 "$LU_PROGRESS_PY" run --install "$repo" -- "$NODE_BIN" "$SOURCE_ROOT/tools/lu-update.js" update --install "$repo" --yes --expect-plan "$plan_hash"
     update_status=$?
     set -e
     (( update_status == 0 )) || die "The Living Universe update did not complete (exit $update_status). See the messages above; LU puts everything back on failure."
@@ -2704,20 +2822,12 @@ lu_update_existing() {
     stage "Verifying the Market program for this Living Universe version"
     ( cd "$repo" && PATH="$(dirname "$NODE_BIN"):$HOME/.cargo/bin:$PATH" "$NODE_BIN" tools/lu-update.js build-market --install "$repo" ) \
         || die "LU's build-market did not complete. The update is applied, but 'confirm-update' will refuse until it succeeds: run  node tools/lu-update.js build-market --install \"$repo\"  with the game stopped."
-    lu_offer_corp_ops "$repo"
-    ui_info "Living Universe updated" "$repo is now LU $LU_RELEASE.\n\nThe first start is checked automatically and a bad first start is rolled back. To undo by hand:\n  node tools/lu-update.js undo-update --install \"$repo\""
-}
-
-# 261218.2 ships LU Corp Operations OFF and the update keeps the player's settings, so a world that
-# already ran Operations needs the key set before its first start (LU's set-corp-ops-on.py).
-lu_offer_corp_ops() {
-    local repo="$1" helper="$1/tools/lu-update/set-corp-ops-on.py" check
-    [[ -f "$helper" ]] || return 0
-    check="$(python3 -I "$helper" "$repo" --add-missing --dry-run 2>&1)" || return 0
-    [[ "$check" == *"already true"* ]] && return 0
-    if ui_yesno "Switch LU Corp Operations on?" "LU Corp Operations are off by default in this release.\nA world that already used them loses them on its next start unless they are switched on now.\n\nSwitch them on?"; then
-        python3 -I "$helper" "$repo" --add-missing || warn "Could not switch Operations on; the settings file was not changed."
+    # The launcher only starts a Market build the compatibility helper verifies for these sources.
+    if ! python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" verify-runtime --repo "$repo" >/dev/null 2>&1; then
+        python3 "$repo/.evejs-linux-tools/evejs-linux-lu-compat.py" prepare --repo "$repo" --cargo "$CARGO_BIN" \
+            || die "The Market runtime could not be prepared after the update. Run this Setup again and choose 'Prepare/verify runtime compatibility'."
     fi
+    ui_info "Living Universe updated" "$repo is now LU $LU_RELEASE.\n\nThe first start is checked automatically and a bad first start is rolled back. To undo by hand:\n  node tools/lu-update.js undo-update --install \"$repo\""
 }
 
 # ── Main wizard ───────────────────────────────────────────────────────────────

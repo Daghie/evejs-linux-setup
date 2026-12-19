@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 XPATCH_VERSION = "0.3.2"
-SETUP_VERSION = "v1.24.1"
+SETUP_VERSION = "v1.24.2"
 MOD_LU_PATH = Path("mods/x-eve-living-universe/loader.js")
 SCRIPT_DIR = Path(__file__).resolve().parent
 COMPAT_DIR = SCRIPT_DIR / "compatibility"
@@ -306,7 +306,9 @@ def classify_lu_full_install(repo: Path, version: str, build: int) -> dict:
     market_records = build_input_records(repo / "externalservices/market-server")
     return {
         "repo": str(repo), "mode": "integrated-lu",
-        "marketProfile": f"lu-{stamp['luRelease']}-market",
+        # One name for every LU release: the Market build is identified by its source digest, and a release-specific
+        # name made a cached build fail verification after every update that left the Market source unchanged.
+        "marketProfile": "lu-full-install-market",
         "evejsVersion": version, "eveBuild": build,
         "identityProof": f"Living Universe {stamp['luRelease']} (bundle {stamp['bundle']}) commit {commit[:12]}",
         "label": f"Living Universe {stamp['luRelease']} (bundle {stamp['bundle']}) on EveJS {version}",
@@ -412,7 +414,11 @@ def validate_cached_build(info: dict) -> dict:
         raise CompatError("Cached Market build belongs to a different EveJS path.")
     if str(manifest.get("sourceDigest", "")).upper() != info["sourceDigest"]:
         raise CompatError("Cached Market build source digest does not match the installed source.")
-    if str(manifest.get("marketProfile")) != info["marketProfile"]:
+    cached_profile = str(manifest.get("marketProfile"))
+    # Builds made by Setup v1.24/v1.24.1 carry a release-specific LU name ("lu-261218.2-market"); the digest above
+    # already proves it is the same source, so those are accepted for LU installs.
+    legacy_lu = info.get("mode") == "integrated-lu" and re.fullmatch(r"lu-\d{6}\.\d+-market", cached_profile) is not None
+    if cached_profile != info["marketProfile"] and not legacy_lu:
         raise CompatError("Cached Market build profile does not match the detected Market source profile.")
     binary = Path(str(manifest.get("binary") or ""))
     if not binary.is_file() or not os.access(binary, os.X_OK):

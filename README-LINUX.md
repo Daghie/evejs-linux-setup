@@ -1,4 +1,4 @@
-# EveJS Universal Linux Setup v1.24.1
+# EveJS Universal Linux Setup v1.24.2
 
 Installs, updates and looks after **stock EveJS** (release 261126.2 or newer) on Linux, with a
 copied EVE client running under Steam Proton. Since v1.24 it can also install and update
@@ -60,7 +60,7 @@ Non-interactive use: `./install-evejs-linux.sh --help`.
   Before anything starts it asks GitHub for the latest LU release. If one is newer you are asked
   whether to update; **no** carries on with a normal start, **yes** shows LU's update plan, then
   applies exactly that plan (verified backup first, undo with `node tools/lu-update.js undo-update`),
-  rebuilds the Market program if needed and asks about LU Corp Operations. Set
+  verifies the Market program with LU's own tool (it never touches LU Corp Operations, which stay at the release default). Set
   `EVEJS_LU_NO_UPDATE_CHECK=1` to skip the check.
 - **Update from the Setup:** *Update* on an LU folder does the same without starting the game.
 - **Not offered for LU folders:** restore, reseed and backups of this Setup (use `lu-update.js`

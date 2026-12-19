@@ -32,8 +32,13 @@ def fmt(value) -> str:
     return f"{value:,}" if isinstance(value, (int, float)) else str(value)
 
 
+# Owner decision (19 Dec 2026): 15,000 pilots are proven; only 20,000 is experimental. The release's own pilot-count table
+# (pilotCountChoices.js, up to LU 261219.1) still marks 15,000 as experimental, so the Setup applies this list instead of
+# the release's flag. LU's own Monitor keeps its wording until LU changes that table.
+EXPERIMENTAL_PILOT_COUNTS = (20000,)
 EXPERIMENTAL_NOTE = ("Experimental: tested on big machines only. AI pilots may react more slowly. "
-                     "5,000 and 10,000 pilots are the stable sizes.")
+                     "5,000, 10,000 and 15,000 pilots are the stable sizes.")
+RELEASE_EXPERIMENTAL_SENTENCE = "Experimental: tested on big machines only. AI pilots may react more slowly."
 
 
 def info_for(item: dict, value) -> dict | None:
@@ -44,8 +49,18 @@ def info_for(item: dict, value) -> dict | None:
 
 
 def is_experimental(item: dict, value) -> bool:
+    if item.get("id") == "livingUniversePopulationSize":
+        return value in EXPERIMENTAL_PILOT_COUNTS
     row = info_for(item, value)
     return bool(row and row.get("experimental"))
+
+
+def info_text(item: dict, row: dict) -> str:
+    """The release's line for one pilot count, with its experimental sentence only where the Setup says it applies."""
+    text = str(row.get("text", ""))
+    if not is_experimental(item, row.get("value")):
+        text = text.replace(" " + RELEASE_EXPERIMENTAL_SENTENCE, "")
+    return text
 
 
 def label_for(item: dict, value) -> str:
@@ -92,7 +107,7 @@ def ask_text(items: list[dict]) -> dict:
             prompt = "  on / off: "
         else:
             for row in item.get("choiceInfo") or []:
-                print(f"    {row.get('text', '')}")
+                print(f"    {info_text(item, row)}")
             choices = ", ".join(label_for(item, c) for c in (item["choices"] or []))
             prompt = f"  choices: {choices}" + ("" if item.get("choicesOnly") else " (or any value from "
                      f"{fmt(item['minimum'])} to {fmt(item['maximum'])})") + ": "

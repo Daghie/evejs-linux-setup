@@ -1660,32 +1660,29 @@ lu_run_update() {
     read -r -p "Apply exactly this plan? [y/N] " answer
     [[ "${answer,,}" == y* ]] || { echo "  [LU UPDATE] Cancelled. Nothing was changed."; return 0; }
 
-    "$NODE_BIN" "$pkg/tools/lu-update.js" update --install "$EVEJS_REPO" --yes --expect-plan "$plan_hash" || return 1
+    local progress_py="$EVEJS_REPO/.evejs-linux-tools/evejs-linux-lu-progress.py"
+    if [[ -f "$progress_py" ]]; then
+        echo "  The progress bar is an estimate: the verified backup of your data is the longest step and grows with your world."
+        python3 "$progress_py" run --install "$EVEJS_REPO" -- "$NODE_BIN" "$pkg/tools/lu-update.js" update --install "$EVEJS_REPO" --yes --expect-plan "$plan_hash" || return 1
+    else
+        "$NODE_BIN" "$pkg/tools/lu-update.js" update --install "$EVEJS_REPO" --yes --expect-plan "$plan_hash" || return 1
+    fi
 
     # The market program is built per source version, and LU's confirm-update only accepts a build that LU's own
     # build-market verified, so run it after every update (it reuses a cached build).
     echo "  Verifying the Market program for this version (a few minutes if it must be built) ..."
     ( cd "$EVEJS_REPO" && "$NODE_BIN" tools/lu-update.js build-market --install "$EVEJS_REPO" ) \
         || { echo "[ERROR] LU's build-market did not complete. The update is applied; run: node tools/lu-update.js build-market --install \"$EVEJS_REPO\"  (game stopped), then confirm-update." >&2; return 1; }
-    lu_offer_corp_ops
+    # The launcher only starts a Market build the compatibility helper verifies for these sources.
+    if [[ -f "$COMPAT_HELPER" ]] && ! python3 "$COMPAT_HELPER" verify-runtime --repo "$EVEJS_REPO" >/dev/null 2>&1; then
+        local cargo_arg=()
+        [[ -n "${CARGO_BIN:-}" ]] && cargo_arg=(--cargo "$CARGO_BIN")
+        python3 "$COMPAT_HELPER" prepare --repo "$EVEJS_REPO" ${cargo_arg[@]+"${cargo_arg[@]}"} \
+            || { echo "[ERROR] The Market runtime could not be prepared after the update. Run the Setup and choose 'Prepare/verify runtime compatibility'." >&2; return 1; }
+    fi
     echo "  ✓ Living Universe updated to ${tag#v}. The first start is checked automatically;"
     echo "    a bad first start is rolled back for you."
     return 0
-}
-
-lu_offer_corp_ops() {
-    # 261218.2 ships LU Corp Operations OFF. The update keeps the player's settings file, so a world
-    # that already ran Operations would lose them on the first start unless the key is set first.
-    local helper="$EVEJS_REPO/tools/lu-update/set-corp-ops-on.py" check answer
-    [[ -f "$helper" ]] || return 0
-    check="$(python3 -I "$helper" "$EVEJS_REPO" --add-missing --dry-run 2>&1)" || return 0
-    [[ "$check" == *"already true"* ]] && return 0
-    echo
-    echo "  LU Corp Operations are off by default in this release. Worlds that used them lose them"
-    echo "  on the next start unless they are switched on now."
-    read -r -p "  Switch LU Corp Operations on? [y/N] " answer
-    [[ "${answer,,}" == y* ]] || return 0
-    python3 -I "$helper" "$EVEJS_REPO" --add-missing || echo "  [WARN] Could not switch Operations on; the file was not changed."
 }
 
 echo

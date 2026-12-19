@@ -1,4 +1,4 @@
-VERIFY v1.24 (test build) - Setup + Living Universe support, tested 18 Dec 2026
+VERIFY v1.24.1 - Setup + Living Universe support, tested 18 Dec 2026
 Stock line base: v1.23 (EveJS 261130.2, client build 3724492). Living Universe tested: release 261218.2.
 
 PASSED (run on Fedora, conventional Linux, Proton 11.0, Node 26):
@@ -36,3 +36,17 @@ NOT TESTED (needs LU 261218.3 or a second LU release):
 NOTES:
 - The Market file is changed by its first open (hash differs from the release's after `doctor`); expected.
 - Release 261218.2's updater refuses launcher-receipt folders; this Setup uses LU's full-install record.
+
+v1.24.1 - REAL LU UPDATE TESTED (261218.2 -> 261218.3, 19 Dec 2026)
+PASSED:
+- Setup "Update" on an LU folder (fresh 261218.2 install, started once and stopped): plan shown, applied (exit 0, about 10 min
+  including the Market build; LU's own estimate says 30), first start OK (10 listeners, no error lines), confirm-update accepted.
+- Launcher update prompt on a second copy: accept -> download + checksum, plan, apply, Market build, Corp Operations question,
+  first start OK, confirm-update accepted.
+FIXED in v1.24.1:
+- After an update the Setup and launcher now run LU's build-market: confirm-update refuses ("market program has not been built
+  and verified") without it, and the pre-update backup would stay pinned.
+- An LU world that was never started cannot be updated (LU: "older birth-level assertion"); both now explain to start LU once first.
+NOTES FOR LU: the .2 -> .3 plan on a Setup-built install says "One-time writer-baseline adoption: market writer predates LU's writer journal"
+(full class); the update still worked. Ask LU whether this is expected.
+STILL NOT TESTED: the zenity dialogs; auto-confirm by the first-start watcher (confirm-update was run by hand after the test boot).

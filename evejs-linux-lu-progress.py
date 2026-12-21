@@ -29,7 +29,7 @@ STEPS = [
     ("migrated-world", 9), ("migrated-market", 0.5), ("migrated", 0.5), ("verify", 1.5), ("verified", 0), ("committed", 0),
 ]
 LABELS = {
-    "start": "starting", "checked": "checking the plan", "preparing": "preparing", "backed-up": "backing up your data",
+    "start": "starting", "checked": "checking the plan", "preparing": "preparing", "backed-up": "backing up your data", "snapshot": "taking the safety snapshot",
     "program-saved": "saving program files", "apply-file": "writing new files", "guard-in": "installing the start guard",
     "guard-verified": "checking the start guard", "applied": "files applied", "node-modules": "installing packages",
     "published-converted-world": "converting the world", "migrated-world": "migrating the world",
@@ -70,8 +70,10 @@ def data_bytes(install: Path) -> int:
 
 
 class Meter:
-    def __init__(self, install: Path):
+    def __init__(self, install: Path, child_pid: int | None = None):
         self.install = install
+        self.child_pid = child_pid
+        self.io_base = self.child_written()
         self.total_data = data_bytes(install)
         # The backup is written into a temporary folder that only gets its final name when it is complete, so the bytes
         # copied so far are the growth of the whole backup root since the run started.
@@ -82,6 +84,18 @@ class Meter:
         self.last_pct = 0.0
         self._bytes_at = 0.0
         self._bytes = 0
+
+    def child_written(self) -> int | None:
+        """Bytes the update process (and no one else) has written so far, from /proc: works wherever the backup is written."""
+        if not self.child_pid:
+            return None
+        try:
+            for line in Path(f"/proc/{self.child_pid}/io").read_text().splitlines():
+                if line.startswith("wchar:"):
+                    return int(line.split()[1])
+        except (OSError, ValueError):
+            pass
+        return None
 
     def read(self):
         try:
@@ -102,30 +116,38 @@ class Meter:
         done_unknown = sum(0.5 for s in data.get("steps", []) if s["step"] not in dict(STEPS))
         pct += done_unknown
         detail = ""
-        if step == "preparing" or ("backed-up" not in done and "preparing" in done):
-            # inside the backup: follow the bytes copied so far
+        eta_text = ""
+        # The copy phase: after "preparing" and until "backed-up" is done (a fast-class update also has a "snapshot" step in it).
+        if "preparing" in done and "backed-up" not in done:
             now = time.time()
             if self.backup_started is None:
                 self.backup_started = now
-            if now - self._bytes_at > 3:
-                self._bytes = max(dir_bytes(self.backup_root) - self.baseline, 0)
+            if now - self._bytes_at > 2:
+                written = self.child_written()
+                if written is not None and self.io_base is not None:
+                    self._bytes = max(written - self.io_base, 0)
+                else:
+                    self._bytes = max(dir_bytes(self.backup_root) - self.baseline, 0)
                 self._bytes_at = now
-            frac = min(self._bytes / self.total_data, 1.0)
+            frac = min(self._bytes / self.total_data, 0.99)
             pct += dict(STEPS)["backed-up"] * frac
-            detail = f" {self._bytes / 2**20:,.0f} of about {self.total_data / 2**20:,.0f} MB"
-            step = "backed-up"
-            eta_override = ""
+            detail = f" {min(self._bytes, self.total_data) / 2**20:,.0f} of about {self.total_data / 2**20:,.0f} MB"
+            step = "snapshot" if "snapshot" in (step, ) else "backed-up"
             spent = now - self.backup_started
-            if self._bytes > 0 and spent > 5:
-                rest = (self.total_data - self._bytes) / (self._bytes / spent) + 90
-                eta_override = f", about {max(int(rest / 60), 1)} min left"
+            # an estimate only once it rests on something: a few percent copied and at least 20 s of rate
+            if frac >= 0.03 and spent >= 20:
+                minutes = ((self.total_data - self._bytes) / (self._bytes / spent) + 90) / 60
+                if minutes <= 240:
+                    eta_text = f", about {max(int(minutes), 1)} min left"
         pct = min(max(pct, self.last_pct), 99.0)
         self.last_pct = pct
         elapsed = time.time() - self.started
-        if "eta_override" in locals():
-            eta = eta_override
+        if eta_text:
+            eta = eta_text
+        elif "preparing" in done and "backed-up" in done and pct >= 60:
+            eta = f", about {int(elapsed * (100 - pct) / pct / 60) + 1} min left"
         else:
-            eta = f", about {int(elapsed * (100 - pct) / pct / 60) + 1} min left" if pct >= 60 else ""
+            eta = ""
         return pct, f"{LABELS.get(step, step)}{detail}{eta}"
 
 
@@ -190,10 +212,11 @@ def cmd_run(args) -> int:
     install = Path(args.install)
     meter = Meter(install)
     renderer = Renderer(meter)
-    thread = threading.Thread(target=renderer.loop, daemon=True)
-    thread.start()
     # The run can ask a question ("Continue?"); we always pass --yes, so stdin is not needed.
     proc = subprocess.Popen(args.cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, cwd=args.cwd or None)
+    meter.child_pid = proc.pid
+    meter.io_base = meter.child_written()
+    threading.Thread(target=renderer.loop, daemon=True).start()
     for line in proc.stdout:
         renderer.print_line(line)
     code = proc.wait()

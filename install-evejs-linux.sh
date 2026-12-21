@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EveJS Universal Linux Setup v1.24.2 — Stock EveJS + Living Universe (standard Linux + SteamOS portable for stock)
+# EveJS Universal Linux Setup v1.24.3 — Stock EveJS + Living Universe (standard Linux + SteamOS portable for stock)
 # Target: EveJS 261126.2 and newer releases / EVE build named by each release's recipes
 # Architecture baseline: live-accepted v0.12.4.1 Universal Linux Installer v1.4
 #

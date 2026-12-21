@@ -1,4 +1,4 @@
-# EveJS Universal Linux Setup v1.24.2
+# EveJS Universal Linux Setup v1.24.3
 
 Installs, updates and looks after **stock EveJS** (release 261126.2 or newer) on Linux, with a
 copied EVE client running under Steam Proton. Since v1.24 it can also install and update

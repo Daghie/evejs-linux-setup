@@ -1,4 +1,4 @@
-VERIFY v1.24.2 - Setup + Living Universe support, tested 18 Dec 2026
+VERIFY v1.24.3 - Setup + Living Universe support, tested 18 Dec 2026
 Stock line base: v1.23 (EveJS 261130.2, client build 3724492). Living Universe tested: release 261218.2.
 
 PASSED (run on Fedora, conventional Linux, Proton 11.0, Node 26):
@@ -59,3 +59,11 @@ TESTED ON THE COMBINED BUILD: fresh lu-install (261218.2), one clean first start
 no Corp Operations question, compat verify-runtime passes afterwards ("Living Universe 261219.1"), update accepted by LU's status.
 STILL NOT TESTED: zenity dialogs; the first-start watcher's automatic confirm; the launcher accept path with the new bar (the Setup
 path is tested; the launcher calls the same helper).
+
+v1.24.3 - PROGRESS BAR FIX (21 Dec 2026), found on the owner's real update of a 4.5 GB world (LU 261219.2 -> 261221.2, fast class)
+- The bar showed "0 of about 4,563 MB, about 12633214 min left" and did not move: it measured the growth of the backup folder, but
+  the fast-class update copies its snapshot elsewhere first, so the counter stayed at 0 and the estimate divided by a tiny number.
+- Now the copied bytes are read from the update process's own I/O counter (/proc/<pid>/io), wherever it writes; the time estimate
+  appears only after 3 % is copied and 20 s have passed, and is hidden when it would exceed 4 hours.
+- Tested with a simulated update that writes its copy outside the install: bar and ETA behave. The owner's real update was still
+  running with v1.24.2 when this was fixed (the update itself was working: 97 % CPU, 1 GB written, 20 GB read).
